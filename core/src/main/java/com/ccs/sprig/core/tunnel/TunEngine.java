@@ -26,10 +26,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Bounded IPv4 userspace bridge. A single selector owns all network channels; the TUN reader
+ * Bounded IPv4/IPv6 userspace bridge. A single selector owns all network channels; the TUN reader
  * only parses and enqueues packets. TCP acknowledges bytes after reserving bounded queue space,
  * honours advertised windows and retries unacknowledged output. It intentionally does not
- * implement IPv6, IP reassembly, or TCP urgent data. Optional QUIC interception uses DatagramHandler.
+ * implement IP reassembly, scoped IPv6, routing headers, or TCP urgent data. Optional QUIC interception uses DatagramHandler.
  */
 public final class TunEngine implements Closeable {
     public interface SocketProtector {
@@ -141,18 +141,19 @@ public final class TunEngine implements Closeable {
                     reset(packet); return;
                 }
                 try { flow=new TcpFlow(key,packet); tcp.put(key,flow); tcpCount=tcp.size(); }
-                catch(IOException error) { reset(packet); }
+                catch(IOException|RuntimeException error) { reset(packet); }
             } else flow.receive(packet);
         } else {
+            if(packet.payload.length>(packet.version==6?1452:1472)){emit(packet.version==6?packet.tooBig(1500):packet.unreachable());return;}
             if(datagramHandler!=null&&datagramHandler.handle(packet,this::emit))return;
-            if((blockQuic && packet.destinationPort==443) || packet.payload.length>1472) {
+            if(blockQuic && packet.destinationPort==443) {
                 emit(packet.unreachable()); return;
             }
             UdpFlow flow=udp.get(key);
             if(flow==null) {
                 if(udp.size()>=MAX_UDP) { emit(packet.unreachable()); return; }
                 try { flow=new UdpFlow(key); udp.put(key,flow); udpCount=udp.size(); }
-                catch(IOException error) { emit(packet.unreachable()); return; }
+                catch(IOException|RuntimeException error) { emit(packet.unreachable()); return; }
             }
             try { flow.send(packet.payload); } catch(IOException error) { flow.close(); emit(packet.unreachable()); }
         }
@@ -161,7 +162,7 @@ public final class TunEngine implements Closeable {
     private void reset(IpPacket packet) throws IOException {
         boolean ack=(packet.flags&IpPacket.ACK)!=0;
         long ackNumber=plus(packet.sequence,packet.payload.length+((packet.flags&IpPacket.SYN)!=0 ? 1:0)+((packet.flags&IpPacket.FIN)!=0 ? 1:0));
-        emit(IpPacket.tcp(packet.destination,packet.source,packet.destinationPort,packet.sourcePort,
+        emit(IpPacket.tcp(packet.destinationAddress(),packet.sourceAddress(),packet.destinationPort,packet.sourcePort,
                 ack ? packet.acknowledgement:0,ack ? 0:ackNumber,IpPacket.RST|(ack ? 0:IpPacket.ACK),0,EMPTY));
     }
     private static long plus(long n,long amount) { return (n+amount)&0xffffffffL; }
@@ -211,7 +212,7 @@ public final class TunEngine implements Closeable {
                 channel.configureBlocking(false);
                 channel.socket().setTcpNoDelay(true); channel.socket().setSendBufferSize(32768); channel.socket().setReceiveBufferSize(32768);
                 if(!protector.protect(channel.socket())) throw new IOException("Could not protect TCP socket");
-                connected=channel.connect(new InetSocketAddress(proxied ? "127.0.0.1":IpPacket.address(key.destination),proxied ? proxyPort:key.destinationPort));
+                connected=channel.connect(new InetSocketAddress(proxied?java.net.InetAddress.getByAddress(new byte[]{127,0,0,1}):java.net.InetAddress.getByAddress(key.destination),proxied?proxyPort:key.destinationPort));
                 registered=channel.register(selector,connected ? SelectionKey.OP_WRITE:SelectionKey.OP_CONNECT,this);
             } catch(IOException|RuntimeException error) { channel.close(); throw error; }
             selection=registered;
@@ -220,7 +221,7 @@ public final class TunEngine implements Closeable {
         void onConnected() throws IOException {
             connected=true;
             if(proxied) {
-                String authority=IpPacket.address(key.destination)+":"+key.destinationPort;
+                String address=IpPacket.address(key.destination);String authority=(key.destination.length==16?"["+address+"]":address)+":"+key.destinationPort;
                 proxyRequest=ByteBuffer.wrap(("CONNECT "+authority+" HTTP/1.1\r\nHost: "+authority+"\r\nX-Sprig-Transparent: 1\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
                 proxyResponse=new ByteArrayOutputStream();
             } else establish();
@@ -389,7 +390,7 @@ public final class TunEngine implements Closeable {
             try {
                 channel.configureBlocking(false); channel.socket().bind(null);
                 if(!protector.protect(channel.socket())) throw new IOException("Could not protect UDP socket");
-                channel.connect(new InetSocketAddress(IpPacket.address(key.destination),key.destinationPort));
+                channel.connect(new InetSocketAddress(java.net.InetAddress.getByAddress(key.destination),key.destinationPort));
                 selection=channel.register(selector,SelectionKey.OP_READ,this);
             } catch(IOException|RuntimeException error) { channel.close(); throw error; }
         }
@@ -409,7 +410,7 @@ public final class TunEngine implements Closeable {
                 receive.clear(); int count=channel.read(receive);
                 if(count<=0) return;
                 touched=now();
-                if(count>1472) return; // IPv4 fragmentation is intentionally unsupported.
+                if(count>(key.destination.length==16?1452:1472)) return; // No fragmentation; configured 1500-byte TUN MTU.
                 byte[] data=new byte[count]; System.arraycopy(receive.array(),0,data,0,count);
                 emit(IpPacket.udp(key.destination,key.source,key.destinationPort,key.sourcePort,data));
             }
@@ -420,13 +421,9 @@ public final class TunEngine implements Closeable {
         }
     }
     private static final class Key {
-        final int source,destination,sourcePort,destinationPort;
-        Key(IpPacket packet) { source=packet.source; destination=packet.destination; sourcePort=packet.sourcePort; destinationPort=packet.destinationPort; }
-        @Override public int hashCode() { int result=source*31+destination; return (result*31+sourcePort)*31+destinationPort; }
-        @Override public boolean equals(Object object) {
-            if(!(object instanceof Key)) return false;
-            Key other=(Key)object;
-            return source==other.source && destination==other.destination && sourcePort==other.sourcePort && destinationPort==other.destinationPort;
-        }
+        final byte[] source,destination;final int sourcePort,destinationPort;
+        Key(IpPacket packet){source=packet.sourceAddress();destination=packet.destinationAddress();sourcePort=packet.sourcePort;destinationPort=packet.destinationPort;}
+        @Override public int hashCode(){int result=java.util.Arrays.hashCode(source)*31+java.util.Arrays.hashCode(destination);return (result*31+sourcePort)*31+destinationPort;}
+        @Override public boolean equals(Object object){if(!(object instanceof Key))return false;Key other=(Key)object;return java.util.Arrays.equals(source,other.source)&&java.util.Arrays.equals(destination,other.destination)&&sourcePort==other.sourcePort&&destinationPort==other.destinationPort;}
     }
 }

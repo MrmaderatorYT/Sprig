@@ -122,7 +122,9 @@ public final class ScanEngine {
         try(CallCancellation.Scope ignored=CallCancellation.enter(token)){
             CallCancellation.check();requests.incrementAndGet();if(!check.isEmpty())actualChecks.computeIfAbsent(check,key->new AtomicInteger()).incrementAndGet();
             Exchange response=transport.send(request.uri.toString(),request.raw());
-            if(response==null)throw new IOException("Transport returned no exchange");if(response.error!=null&&!response.error.isEmpty())throw new IOException(response.error);return response;
+            if(response==null)throw new IOException("Transport returned no exchange");
+            if(response.truncated)synchronized(reportLock){if(errors.size()<MAX_ERRORS)errors.add("Incomplete response capture; active differential evidence suppressed: "+request.uri);}
+            if(response.error!=null&&!response.error.isEmpty())throw new IOException(response.error);return response;
         }finally{activeTokens.remove(token);}
     }
     private void add(Finding finding,Listener listener){Finding published;synchronized(reportLock){String key=finding.checkId+'\n'+finding.url+'\n'+finding.parameter;if(findings.size()>=MAX_FINDINGS||!findingKeys.add(key))return;published=finding.withId(findings.size()+1L);findings.add(published);}try{listener.onFinding(published);}catch(RuntimeException ignored){}}

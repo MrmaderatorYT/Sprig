@@ -1,8 +1,12 @@
 # Sprig — roadmap
 
-Оновлено: 2026-11-15. Базова версія: 0.3.0 preview. Пакет: `com.ccs.sprig`.
+Оновлено: 2026-11-29. Реліз: 0.2 Preview (`versionCode=4`); попередні артефакти збережені окремо. Пакет: `com.ccs.sprig`.
 
 Мета — самостійна Android-платформа для інспекції й авторизованого тестування вебзастосунків із функціональністю, порівнюваною з Burp Suite Professional. Це орієнтир розвитку, а не заява про поточний паритет чи сумісність із закритими API PortSwigger.
+
+Реалізація та фактичні перевірки робочих змін 2026-11-28–29: [звіт](docs/DEVELOPMENT_2026_11_28.md). Пакування й перевірки 0.2: [release report](docs/RELEASE_0_2_PREVIEW.md). Попередні звіти зберігають власні версії та факти.
+
+Подальша робота з помилкою браузера, глобальним проксі, CA й доступністю IPv6: [окремий звіт](docs/BROWSER_NETWORK_2026_11_29.md).
 
 ## Правила плану
 
@@ -29,7 +33,7 @@
 
 ## Етап 0.4 — стабільність і вимірювана продуктивність · P0
 
-**Статус: у роботі.** Реалізація почата 2026-11-15; [журнал і докази](docs/STAGE_0_4.md). Базова версія/package не змінені. Підключений Pixel 7a API37 додано окремо; він не підміняє заплановану API/OEM matrix.
+**Статус: у роботі.** Реалізація почата 2026-11-15; [журнал і докази](docs/STAGE_0_4.md). Нумерація етапу 0.4 відокремлена від релізної версії 0.2; package не змінено. Підключений Pixel 7a API37 додано окремо; він не підміняє заплановану API/OEM matrix.
 
 ### Android і життєвий цикл
 
@@ -37,16 +41,25 @@
 - [ ] Наскрізні HTTP/HTTPS/H2/H3/WS fixtures через справжній VpnService.
   - [x] Pixel7a/API37: HTTP/IPv4, 20 GET/binary POST +4 після Stop/Restart; незалежний fixture-client і перевірка capture bytes. [Device artifact](dist/stage04/pixel7a-vpn-latest.json).
   - [x] Pixel native direct-loopback: HTTP1, TLS/H2, QUIC/H3+wrong-hostname rejection, WS; це не їх VPN-path acceptance.
-  - [ ] VPN HTTPS/H2/H3/WS та інші API/OEM.
+  - [x] Pixel7a/API37: п’ять циклів HTTPS/H2/H3/WSS через справжній VPN, 20/20 у R8 release-variant test fixture; явна тестова CA injection, не незмінений опублікований APK. [Звіт і межі](docs/DEVELOPMENT_2026_11_28.md).
+  - [x] Android29 ARM64 emulator: native HTTP1/TLS-H2/QUIC-H3/WS + UI recreation; окремо GUI Keystore projects і SAF diagnostics.
+  - [x] Pixel7a/API37, звичайний Brave: локальний HTTP 200; встановлення public CA за згодою користувача, HTTPS page render та успішний HTTP/2/TLS capture у normal R8 development build. Два послідовні APK, межі та виправлення IPv4-only Wi-Fi: [звіт](docs/BROWSER_NETWORK_2026_11_29.md).
+  - [ ] Інші API/OEM, браузери, системна CA та Android IPv6 VPN acceptance.
 - [ ] Release APK на пристрої: R8, QPACK resources, crypto providers, CA export/install.
   - [x] R8 build/signature/alignment/resources, Pixel cold launch і CA fingerprint loading. [Smoke](dist/stage04/pixel7a-r8-smoke.json).
-  - [ ] Повний release VPN/protocol runtime і системне встановлення CA.
+  - [x] R8 test-variant device protocol runtime; виправлено Netty reflection names і QPACK Java9 resource loader після реальних failures.
+  - [ ] Незмінений production release/browser runtime, системне встановлення CA та повна OEM matrix.
 - [ ] Start/Stop/revoke, process death, background/foreground, rotation, notifications, інший VPN.
   - [x] Bounded/coalesced lifecycle queue, stale START/error ownership guards і шість regression fixtures; bounded UI queues з rejection feedback.
   - [x] Pixel короткий Start/Stop/Restart/Stop із повторною перевіркою трафіку; п’ять Activity launch/recreate.
   - [ ] Повна device matrix усіх lifecycle сценаріїв.
 - [ ] Wi-Fi/mobile handover, offline/reconnect, captive portal, помилки DNS і TLS.
+  - [x] Coalesced physical-network/DNS lifecycle reconciliation, offline notification/TUN retention, no resurrection after Stop/revoke; deterministic regression tests.
+  - [x] Діагностика effective Android HTTP proxy та видимий вибір VPN-застосунків; IPv6 address/route/DNS лише за доступного фізичного IPv6, без family bypass. Регресії конфігурації та перебудови: [звіт](docs/BROWSER_NETWORK_2026_11_29.md).
+  - [ ] Фізичні Wi-Fi/mobile/captive-portal acceptance сценарії.
 - [ ] Тривалий soak із паралельними capture, WebSocket та Intruder/Scanner.
+  - [x] Ізольоване 300s host mixed навантаження: 9,438 HTTP successes/0 errors, WS+Intruder+Scanner, cleanup/zero reservations. Попередні failures збережено; це не device soak.
+  - [ ] Тривалий Android VPN/OEM mixed soak.
 - [ ] Перевірка великих шрифтів, клавіатури, landscape, TalkBack і планшетів.
 
 ### Продуктивність
@@ -54,7 +67,8 @@
 - [x] Відтворюваний Java benchmark harness: host runtime/build/config/fixture, bounded mixed load, allocation comparison; Android runner і окремий fixture-app. Команди й межі: [BENCHMARKS](docs/BENCHMARKS.md), [Android](docs/ANDROID_QUALITY.md).
 - [ ] Виміряти throughput, p50/p95 latency, CPU, RSS/heap, GC, кількість потоків/FD, UI jank і батарею.
   - [x] Host paced mixed60s та allocation comparison; Pixel короткі latency/throughput і CPU/RSS/PSS/heap/GC/thread/FD snapshots. [Значення та межі](docs/STAGE_0_4.md).
-  - [ ] Репрезентативний Android steady-state, UI jank, radio/battery без USB charging.
+  - [x] Explicit bounded local diagnostics UI/SAF export; Android29 GUI measurement 9 samples/17.9s (idle, charging), без заяви про енергоефективність.
+  - [ ] Репрезентативний Android steady-state, UI jank усіх workspaces, radio/battery без USB charging.
 - [ ] Зафіксувати бюджети для малих/середніх/великих пристроїв на підставі baseline.
 - [ ] Глобальний allocator/reservation для байтів між history, bodies, WS та інструментами.
   - [x] Спільний retained-memory budget: HTTP history, WS metadata/history/queues/intercept, Intruder config/results; contention/admission/cleanup tests. [Облік і прогалини](docs/MEMORY_BUDGET.md).
@@ -75,11 +89,17 @@
 ## Етап 0.5 — мережевий рушій · P0/P1
 
 - [ ] IPv6 TCP/UDP, IPv6 DNS, dual stack, IPv6-only/NAT64; явна політика unsupported packets.
+  - [x] IPv6 codec/TCP/UDP/protected routing, DNS обох сімейств, bounded extension handling та явні відмови: [межі](docs/IPV6.md).
+  - [ ] IPv6-only/NAT64, фізичний Android IPv6 acceptance і повна ICMPv6/fragment підтримка.
 - [ ] IPv4 fragmentation/reassembly із byte/time/fragment limits.
 - [ ] Connection pooling із розділенням origin, TLS identity, route, credentials і protocol settings.
+  - [x] Обмежений forced HTTP/1.1 GET/HEAD pool без credentials, exact route/identity/request isolation та cancellation leases: [опис](docs/HTTP1_POOL.md).
+  - [ ] Загальне повторне використання між шляхами/з credentials та H2/H3 session reuse.
 - [ ] H2 multiplexing між запитами інструментів, fairness, GOAWAY draining і stream-local cancellation.
 - [ ] TLS/QUIC resumption; 0-RTT лише окремим opt-in з контролем повторного виконання.
 - [ ] Потокові bodies/spooling, streaming export, cancellation і backpressure без повного завантаження в heap.
+  - [x] HAR Base64 експорт блоками без body-sized Base64 String; cancellation і збереження truncation/binary semantics.
+  - [ ] Transport streaming/spooling та наскрізні великі тіла.
 - [ ] SSE та довгі streaming responses з окремими idle/absolute deadlines.
 - [ ] Brotli/gzip/deflate inspection із лімітами розпакування та збереженням оригіналу.
 - [ ] Client TLS certificates із захищеним керуванням ключами.
@@ -91,16 +111,24 @@
 
 ## Етап 0.6 — збереження проєктів і щоденна робота · P1
 
-- [ ] Проєкти: створення, відкриття, перейменування, архівування, видалення.
+- [x] Проєкти: явне створення, відкриття, перейменування, архівування, видалення; [межі й формат](docs/PROJECTS.md).
 - [ ] Версійована схема локального сховища та перевірені міграції.
+  - [x] Schema v1, authenticated decode, відмова без зміни файлу для невідомої версії; попередніх project schemas немає.
+  - [ ] Міграції при появі наступної версії схеми.
 - [ ] Дискові квоти, retention, crash recovery, індекси, пагінація та фоновий пошук.
 - [ ] Політика шифрування секретів із Android Keystore, explicit export/import і backup policy.
+  - [x] Explicit local AES-GCM project save/open, Android Keystore key, no-backup storage, atomic replace, квоти й обробка пошкоджених файлів.
+  - [ ] Переносимий project import/export і окрема політика міграції ключів.
 - [ ] Відновлення drafts/results після process death; network jobs не відновлювати автоматично без визначеної політики.
 - [ ] Site map: host/path/method, параметри, content types, findings, scope include/exclude.
 - [ ] Нотатки, tags, bookmarks, пошук у request/response, фільтри, збережені представлення.
 - [ ] Repeater tabs, історія змін, request groups, comparison, binary/hex editor.
+  - [x] До 8 вкладок, імена/закладки, до 8 revisions, response search і прив’язка асинхронної відповіді до вкладки.
+  - [ ] Request groups, розширений comparison та binary/hex редактор.
 - [ ] Match/replace rules із preview, порядком виконання, scope і можливістю вимкнення.
 - [ ] Імпорт HAR/cURL, експорт відтворюваних запитів із redaction options.
+  - [x] Bounded offline HAR/cURL import без виконання shell/network; явний redacted clipboard preview.
+  - [ ] Повний file export відтворюваних запитів із конфігурованою redaction policy.
 
 **Критерій завершення:** великий проєкт відкривається без завантаження всієї історії в RAM; відновлення/міграції/видалення перевірені fixtures.
 
@@ -121,6 +149,8 @@
 - [ ] Recursive/response-derived payloads із лімітами глибини та кількості.
 - [ ] Умовні pipelines, payload deduplication, preview та per-position encoding.
 - [ ] Resource pools, adaptive throttling/backoff, правила для 429/Retry-After.
+  - [x] Opt-in global Retry-After cooldown для 429/503, максимум 60s, cancellation-aware; без автоматичного повтору state-changing запитів.
+  - [ ] Adaptive rate inference та спільні іменовані resource pools.
 - [ ] Session rules, cookie jar, token extraction, macro hooks і оновлення CSRF.
 - [ ] Multiple configurations, persisted results, pause/checkpoint/resume без дублювання запитів.
 - [ ] Розширений grep/extract, response comparison, clustering і result annotations.
@@ -148,6 +178,8 @@
 - [ ] Підтвердження blind findings через власний OAST, а не за HTTP-відповіддю на payload.
 - [ ] Baseline/control/retest, стабільність контенту, false-positive suppression із поясненнями.
 - [ ] Дедуплікація findings між сторінками/запусками, issue lifecycle і ручне підтвердження.
+  - [x] Stable fingerprints, dedup у запуску, manual review states, CWE/remediation у звітах.
+  - [ ] Persisted issue lifecycle і дедуплікація між незалежними запусками.
 - [ ] CWE/OWASP references, remediation, redacted reproduction steps, report templates.
 - [ ] Зафіксований fixture corpus і метрики precision/recall за категоріями; не зводити якість до числа checks.
 

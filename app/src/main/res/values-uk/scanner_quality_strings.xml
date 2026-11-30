@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+<string name="scanner_review_action">Оцінити знахідку</string>
+<string name="scanner_review_explanation">Це ваша оцінка. Вона не змінює автоматичну впевненість Scanner або докази. Оцінки зберігаються в цьому звіті та його експорті.</string>
+<string name="scanner_review_confirmed">Підтверджено вручну</string>
+<string name="scanner_review_false_positive">Хибне спрацювання</string>
+<string name="scanner_review_accepted">Прийнятий ризик</string>
+<string name="scanner_review_unreviewed">Не оцінено</string>
+<string name="scanner_finding_summary">%1$s · %2$s · %3$s</string>
+</resources>

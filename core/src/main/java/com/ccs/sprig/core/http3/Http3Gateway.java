@@ -32,6 +32,9 @@ public final class Http3Gateway implements TunEngine.DatagramHandler,Closeable {
     private final ExecutorService setup=new ThreadPoolExecutor(2,2,0,TimeUnit.SECONDS,new ArrayBlockingQueue<>(8),r->{Thread t=new Thread(r,"sprig-h3-setup");t.setDaemon(true);return t;});
     private final ConcurrentLinkedQueue<Runnable> changes=new ConcurrentLinkedQueue<>();
     private final Map<String,Flow> flows=new HashMap<>();
+    // Retired/rejected tuples are not active flow reservations. Bound them separately for late QUIC packets.
+    private final java.util.LinkedHashMap<String,Long> retired=new java.util.LinkedHashMap<>();
+    private final java.util.concurrent.atomic.AtomicLong overloads=new java.util.concurrent.atomic.AtomicLong();
     private final AtomicBoolean running=new AtomicBoolean(true);
     private final Thread worker;
     public Http3Gateway(ProxyServer proxy,Http3Client.DatagramProtector protector,int maxFlows) throws IOException {
@@ -41,17 +44,23 @@ public final class Http3Gateway implements TunEngine.DatagramHandler,Closeable {
     }
     @Override public boolean handle(IpPacket packet,TunEngine.DatagramResponse response) {
         if(!running.get()||packet.protocol!=IpPacket.UDP)return false;
-        String key=packet.source+":"+packet.sourcePort+":"+packet.destination+":"+packet.destinationPort;
+        String key=packet.version+"|"+packet.sourceText()+"|"+packet.sourcePort+"|"+packet.destinationText()+"|"+packet.destinationPort;
         synchronized(flows) {
             Flow flow=flows.get(key);
             if(flow==null) {
-                if(!InitialSni.isInitial(packet.payload)||flows.size()>=maxFlows)return false;
-                flow=new Flow(key,packet,response);flows.put(key,flow);
+                long now=System.nanoTime();Long closedAt=retired.get(key);boolean initial=InitialSni.isInitial(packet.payload);
+                if(!initial){if(closedAt!=null&&now-closedAt<Time.SECONDS_30)return true;retired.remove(key);return false;}
+                if(flows.size()>=maxFlows){overloads.incrementAndGet();retire(key);try{response.send(packet.unreachable());}catch(IOException ignored){}return true;}
+                retired.remove(key);flow=new Flow(key,packet,response);flows.put(key,flow);
             }
             if(!flow.queue.offer(packet.payload))return true;
             if(flow.processScheduled.compareAndSet(false,true))enqueue(flow::process);
             return true;
         }
+    }
+    private static boolean sameHost(String actual,String expected)throws IOException{
+        String a=com.ccs.sprig.core.proxy.CertificateAuthority.normalizeHost(actual),b=com.ccs.sprig.core.proxy.CertificateAuthority.normalizeHost(expected);
+        if(a.indexOf(':')>=0&&b.indexOf(':')>=0)return java.util.Arrays.equals(com.ccs.sprig.core.net.HostResolver.resolve(a,true).getAddress(),com.ccs.sprig.core.net.HostResolver.resolve(b,true).getAddress());return a.equalsIgnoreCase(b);
     }
     private void enqueue(Runnable change) {
         if(!running.get()){change.run();return;}
@@ -60,6 +69,8 @@ public final class Http3Gateway implements TunEngine.DatagramHandler,Closeable {
         else selector.wakeup();
     }
     public int activeFlows(){synchronized(flows){return flows.size();}}
+    public long rejectedInitials(){return overloads.get();}
+    private void retire(String key){retired.put(key,System.nanoTime());while(retired.size()>128)retired.remove(retired.keySet().iterator().next());}
     private void loop() {
         ByteBuffer receive=ByteBuffer.allocate(1500);
         try {
@@ -73,9 +84,9 @@ public final class Http3Gateway implements TunEngine.DatagramHandler,Closeable {
                         if(key.isWritable())flow.flush();
                         if(key.isReadable()) {
                             receive.clear();int size=flow.channel.read(receive);
-                            if(size>0&&size<=1472) {
+                            if(size>0&&size<=(flow.packet.version==6?1452:1472)) {
                                 byte[] payload=new byte[size];System.arraycopy(receive.array(),0,payload,0,size);
-                                flow.touched=System.nanoTime();flow.response.send(IpPacket.udp(flow.packet.destination,flow.packet.source,flow.packet.destinationPort,flow.packet.sourcePort,payload));
+                                flow.touched=System.nanoTime();flow.response.send(IpPacket.udp(flow.packet.destinationAddress(),flow.packet.sourceAddress(),flow.packet.destinationPort,flow.packet.sourcePort,payload));
                             }
                         }
                     }catch(IOException|RuntimeException error){flow.close();}
@@ -85,7 +96,7 @@ public final class Http3Gateway implements TunEngine.DatagramHandler,Closeable {
                 for(Flow flow:snapshot)if(now-flow.touched>Time.SECONDS_30||flow.channel==null&&now-flow.created>Time.SECONDS_12)flow.close();
             }
         }catch(IOException ignored) { }
-        finally {running.set(false);ArrayList<Flow> snapshot;synchronized(flows){snapshot=new ArrayList<>(flows.values());}for(Flow flow:snapshot)flow.close();Runnable change;while((change=changes.poll())!=null)change.run();try{selector.close();}catch(IOException ignored){}}
+        finally {running.set(false);ArrayList<Flow> snapshot;synchronized(flows){snapshot=new ArrayList<>(flows.values());}for(Flow flow:snapshot)flow.close();synchronized(flows){retired.clear();}Runnable change;while((change=changes.poll())!=null)change.run();try{selector.close();}catch(IOException ignored){}}
     }
     @Override public void close(){if(!running.getAndSet(false))return;selector.wakeup();setup.shutdownNow();if(Thread.currentThread()!=worker)try{worker.join(1500);}catch(InterruptedException e){Thread.currentThread().interrupt();}}
     private final class Flow {
@@ -113,22 +124,25 @@ public final class Http3Gateway implements TunEngine.DatagramHandler,Closeable {
         void initialize() {
             DatagramChannel opened=null;Http3Server server=null;
             try {
-                String host=hello.host==null?IpPacket.address(packet.destination):hello.host;
+                String host=hello.host==null?packet.destinationText():hello.host;
                 InetSocketAddress destination;
                 if(hello.http3&&proxy.shouldInspectHost(host)) {
                     server=new Http3Server(proxy.getAuthority().serverKeyStore(host),request->{
                         java.net.URI authority=java.net.URI.create("https://"+request.authority);
-                        if(authority.getHost()==null||!authority.getHost().equalsIgnoreCase(host)||authority.getPort()>0&&authority.getPort()!=packet.destinationPort)
+                        if(authority.getHost()==null||!sameHost(authority.getHost(),host)||authority.getPort()>0&&authority.getPort()!=packet.destinationPort)
                             throw new IOException("HTTP/3 authority cannot escape its QUIC destination");
-                        try{return proxy.dispatchHttpMessage(request.message,host,IpPacket.address(packet.destination),packet.destinationPort,true,"HTTP/3");}
+                        try{return proxy.dispatchHttpMessage(request.message,host,packet.destinationText(),packet.destinationPort,true,"HTTP/3");}
                         catch(IOException error){
                             com.ccs.sprig.core.proxy.HttpCodec.Message failed=new com.ccs.sprig.core.proxy.HttpCodec.Message();
                             failed.startLine="HTTP/1.1 502 Bad Gateway";failed.body="Sprig: upstream request failed\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
                             failed.set("Content-Type","text/plain; charset=utf-8");failed.set("Content-Length",Integer.toString(failed.body.length));return failed;
                         }
-                    });
+                    },epoch->enqueue(()->{
+                        // The endpoint atomically checks its epoch and active connections before closing.
+                        Http3Server current=endpoint;if(!closed&&current!=null&&current.closeIfIdle(epoch))close();
+                    }));
                     destination=new InetSocketAddress("127.0.0.1",server.getPort());
-                } else destination=new InetSocketAddress(IpPacket.address(packet.destination),packet.destinationPort);
+                } else destination=new InetSocketAddress(java.net.InetAddress.getByAddress(packet.destinationAddress()),packet.destinationPort);
                 opened=DatagramChannel.open();opened.configureBlocking(false);opened.socket().bind(null);
                 if(protector!=null&&!protector.protect(opened.socket()))throw new IOException("Cannot protect QUIC gateway socket");
                 opened.connect(destination);
@@ -149,7 +163,7 @@ public final class Http3Gateway implements TunEngine.DatagramHandler,Closeable {
             }
             selection.interestOps(SelectionKey.OP_READ);
         }
-        synchronized void close(){if(closed)return;closed=true;synchronized(flows){flows.remove(key,this);}if(selection!=null)selection.cancel();if(channel!=null)try{channel.close();}catch(IOException ignored){}if(endpoint!=null)endpoint.close();queue.clear();pending.clear();}
+        synchronized void close(){if(closed)return;closed=true;synchronized(flows){if(flows.remove(key,this))retire(key);}if(selection!=null)selection.cancel();if(channel!=null)try{channel.close();}catch(IOException ignored){}if(endpoint!=null)endpoint.close();queue.clear();pending.clear();}
     }
     private static final class Time{static final long SECONDS_30=30_000_000_000L,SECONDS_12=12_000_000_000L;}
 }

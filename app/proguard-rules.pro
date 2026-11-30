@@ -14,3 +14,16 @@
 -keepnames class tech.kwik.qpack.impl.Huffman
 -keepnames interface tech.kwik.core.QuicConnection
 -keepnames class tech.kwik.agent15.Version
+
+# Netty 4.1 ResourceLeakDetector.addExclusions looks up these names with getDeclaredMethods.
+# Retain only the named exclusion targets; otherwise an R8 H2/HPACK load throws in <clinit>.
+-keepclassmembers class io.netty.buffer.AbstractByteBufAllocator {
+    *** toLeakAwareBuffer(...);
+}
+-keepclassmembers class io.netty.buffer.AdvancedLeakAwareByteBuf {
+    *** touch(...);
+    *** recordLeakNonRefCountingOperation(...);
+}
+-keepclassmembers class io.netty.util.ReferenceCountUtil {
+    *** touch(...);
+}

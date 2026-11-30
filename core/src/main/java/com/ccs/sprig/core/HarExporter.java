@@ -19,11 +19,12 @@ import java.util.TimeZone;
 public final class HarExporter {
     private HarExporter() { }
     public static void write(List<Exchange> exchanges, OutputStream output) throws IOException {
-        Writer w = new OutputStreamWriter(output, StandardCharsets.UTF_8);
+        Writer w = new java.io.BufferedWriter(new OutputStreamWriter(output, StandardCharsets.UTF_8),8192);
         w.write("{\"log\":{\"version\":\"1.2\",\"creator\":{\"name\":\"Sprig\",\"version\":\"0.1.2 Preview\"},\"entries\":[");
         boolean first = true;
         for (int i = exchanges.size() - 1; i >= 0; i--) {
             if (!first) w.write(','); first = false;
+            com.ccs.sprig.core.net.CallCancellation.check();
             entry(w, exchanges.get(i));
         }
         w.write("]}}"); w.flush();
@@ -41,7 +42,7 @@ public final class HarExporter {
         w.write(",\"headersSize\":-1,\"bodySize\":" + req.length);
         if (req.length > 0) {
             w.write(",\"postData\":{\"mimeType\":"); string(w, header(e.requestHeaders, "content-type", "application/octet-stream"));
-            w.write(",\"text\":"); string(w, Base64.getEncoder().encodeToString(req));
+            w.write(",\"text\":"); base64(w, req);
             w.write(",\"_encoding\":\"base64\"}");
         }
         w.write("},\"response\":{\"status\":" + e.status + ",\"statusText\":"); string(w, statusText(e.responseHeaders));
@@ -49,11 +50,27 @@ public final class HarExporter {
         w.write(",\"cookies\":[],\"headers\":"); headers(w, e.responseHeaders);
         w.write(",\"content\":{\"size\":" + res.length + ",\"mimeType\":");
         string(w, header(e.responseHeaders, "content-type", "application/octet-stream"));
-        w.write(",\"text\":"); string(w, Base64.getEncoder().encodeToString(res));
+        w.write(",\"text\":"); base64(w, res);
         w.write(",\"encoding\":\"base64\"},\"redirectURL\":"); string(w, header(e.responseHeaders, "location", ""));
         w.write(",\"headersSize\":-1,\"bodySize\":" + res.length + "},\"cache\":{},\"timings\":{\"send\":0,\"wait\":"
                 + Math.max(0, e.durationMillis) + ",\"receive\":0},\"_truncated\":" + e.truncated + ",\"_error\":");
         string(w, e.error); w.write('}');
+    }
+    /** Encode directly into the JSON string in bounded blocks; no body-sized Base64 String. */
+    private static void base64(Writer writer,byte[] body)throws IOException {
+        writer.write('"');
+        OutputStream sink=new OutputStream(){
+            final char[] chars=new char[4096];
+            @Override public void write(int b)throws IOException{writer.write(b&255);}
+            @Override public void write(byte[] bytes,int offset,int length)throws IOException{
+                while(length>0){int count=Math.min(length,chars.length);for(int i=0;i<count;i++)chars[i]=(char)(bytes[offset+i]&255);writer.write(chars,0,count);offset+=count;length-=count;}
+            }
+            @Override public void close(){} // The caller owns the complete HAR output stream.
+        };
+        try(OutputStream encoded=Base64.getEncoder().wrap(sink)){
+            for(int offset=0;offset<body.length;offset+=3072){com.ccs.sprig.core.net.CallCancellation.check();encoded.write(body,offset,Math.min(3072,body.length-offset));}
+        }
+        writer.write('"');
     }
     private static void headers(Writer w, String raw) throws IOException {
         w.write('['); boolean first = true;

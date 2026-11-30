@@ -79,6 +79,21 @@ public class ScannerActivityTest {
             controller.recreate();assertSame(session,new ViewModelProvider(controller.get()).get(ScannerActivity.Session.class));assertTrue(session.allowStateful);assertTrue(session.enabled.contains("template"));assertTrue(session.points.contains(ScanConfig.InsertionType.JSON));assertEquals(12,session.maxPerCheck);assertEquals("private.oast.test",session.callback);assertNull(session.engine);
         }
     }
+    @Test public void manualTriageIsVisibleRetainedAndDoesNotUpgradeAutomaticConfidence()throws Exception {
+        com.ccs.sprig.core.scanner.ScanConfig config=new ScanConfig("https://fixture.test/?q=base");config.crawl=false;config.activeChecks=false;config.enabledChecks.clear();config.enabledChecks.add("directory");
+        com.ccs.sprig.core.scanner.ScanReport report=new com.ccs.sprig.core.scanner.ScanEngine((url,raw)->{
+            Exchange e=new Exchange();e.id=1;e.url=url;e.status=200;e.responseHeaders="Content-Type: text/html\r\n";e.responseBody="<title>Index of /</title><a href='../'>Parent Directory</a>".getBytes(java.nio.charset.StandardCharsets.UTF_8);return e;
+        }).run(config,null);
+        assertFalse(report.findings.isEmpty());
+        try(ActivityController<ScannerActivity> controller=Robolectric.buildActivity(ScannerActivity.class).setup()){
+            ScannerActivity activity=controller.get();ScannerActivity.Session session=new ViewModelProvider(activity).get(ScannerActivity.Session.class);session.report=report;
+            java.lang.reflect.Method open=ScannerActivity.class.getDeclaredMethod("showFinding",com.ccs.sprig.core.scanner.Finding.class);open.setAccessible(true);open.invoke(activity,report.findings.get(0));
+            androidx.appcompat.app.AlertDialog details=(androidx.appcompat.app.AlertDialog)org.robolectric.shadows.ShadowDialog.getLatestDialog();details.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).performClick();Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            androidx.appcompat.app.AlertDialog review=(androidx.appcompat.app.AlertDialog)org.robolectric.shadows.ShadowDialog.getLatestDialog();assertNotNull(review.getListView());review.getListView().performItemClick(null,2,2);
+            assertEquals(com.ccs.sprig.core.scanner.Finding.Review.FALSE_POSITIVE,session.report.findings.get(0).review);assertEquals(report.findings.get(0).confidence,session.report.findings.get(0).confidence);
+            controller.recreate();assertSame(session,new ViewModelProvider(controller.get()).get(ScannerActivity.Session.class));assertEquals(com.ccs.sprig.core.scanner.Finding.Review.FALSE_POSITIVE,session.report.findings.get(0).review);
+        }
+    }
     private static View findText(View view,String text){if(view instanceof TextView&&((TextView)view).getText().toString().equals(text))return view;if(view instanceof ViewGroup)for(int i=0;i<((ViewGroup)view).getChildCount();i++){View found=findText(((ViewGroup)view).getChildAt(i),text);if(found!=null)return found;}return null;}
     private static boolean contains(View view,String needle){if(view instanceof TextView&&((TextView)view).getText().toString().contains(needle))return true;if(view instanceof ViewGroup)for(int i=0;i<((ViewGroup)view).getChildCount();i++)if(contains(((ViewGroup)view).getChildAt(i),needle))return true;return false;}
 }

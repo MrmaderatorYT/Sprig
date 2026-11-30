@@ -20,14 +20,16 @@ package tech.kwik.qpack.impl;
 
 import java.io.BufferedReader;
 import java.io.InputStream;
+import java.io.IOException;
+import java.io.FilterInputStream;
 import java.io.InputStreamReader;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 /**
@@ -71,13 +73,40 @@ public class Huffman {
     }
 
     private List<SymbolCodeEntry> readHuffmanCodeFromResourceFile() {
-        InputStream resourceAsStream = this.getClass().getResourceAsStream("huffmancode.txt");
-        BufferedReader reader = new BufferedReader(new InputStreamReader(resourceAsStream));
-        List<SymbolCodeEntry> codes = reader.lines()
-                .dropWhile(line -> line.startsWith("#"))
-                .map(line -> extractSymbolCodeEntry(line))
-                .collect(Collectors.toList());
-        return codes;
+        // Sprig Android compatibility patch (2026-11-28): Stream.dropWhile is absent on API 29.
+        // Keep the packaged RFC table/algorithms unchanged; load with Java 8 APIs and explicit bounds.
+        InputStream resource = this.getClass().getResourceAsStream("huffmancode.txt");
+        if (resource == null) throw new IllegalStateException("Missing QPACK Huffman table resource");
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(new FilterInputStream(resource) {
+            private int remaining = 64 * 1024;
+            @Override public int read() throws IOException {
+                int value = super.read();
+                if (value >= 0 && --remaining < 0) throw new IOException("Oversized QPACK Huffman table");
+                return value;
+            }
+            @Override public int read(byte[] bytes, int offset, int length) throws IOException {
+                int count = in.read(bytes, offset, Math.min(length, remaining + 1));
+                if (count > 0 && (remaining -= count) < 0) throw new IOException("Oversized QPACK Huffman table");
+                return count;
+            }
+        }, StandardCharsets.US_ASCII))) {
+            List<SymbolCodeEntry> codes = new ArrayList<>(257);
+            boolean leadingComments = true;
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (line.length() > 512) throw new IOException("Oversized QPACK Huffman table line");
+                if (leadingComments && line.startsWith("#")) continue;
+                leadingComments = false;
+                SymbolCodeEntry entry = extractSymbolCodeEntry(line);
+                if (entry == null || codes.size() >= 257 || entry.symbol != codes.size())
+                    throw new IOException("Invalid QPACK Huffman table row");
+                codes.add(entry);
+            }
+            if (codes.size() != 257) throw new IOException("Incomplete QPACK Huffman table");
+            return codes;
+        } catch (IOException error) {
+            throw new IllegalStateException("Cannot load QPACK Huffman table", error);
+        }
     }
 
     protected SymbolCodeEntry extractSymbolCodeEntry(String line) {

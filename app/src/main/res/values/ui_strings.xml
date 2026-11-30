@@ -48,7 +48,7 @@
     <string name="ui_captured_request_is_no_longer_available_create_a_new_te_e74c2">"Captured request is no longer available. Create a new template explicitly."</string>
     <string name="ui_captured_request_is_no_longer_available_open_scanner_fr_7b4c3">"Captured request is no longer available. Open Scanner from Tools for an anonymous scan."</string>
     <string name="ui_captured_scanner_request_exceeds_64_kib_e9910">"Captured scanner request exceeds 64 KiB."</string>
-    <string name="ui_capturing_ipv4_traffic_locally_ipv6_blocked_a22ce">"Capturing IPv4 traffic locally · IPv6 blocked"</string>
+    <string name="ui_capturing_ipv4_traffic_locally_ipv6_blocked_a22ce">"Local IPv4/IPv6 TCP and UDP capture"</string>
     <string name="ui_certificate_setup_5b9f5">"Certificate setup"</string>
     <string name="ui_check_categories_f571a">"Check categories"</string>
     <string name="ui_checks_5098d">"Checks"</string>
@@ -248,7 +248,6 @@
     <string name="ui_results_and_evidence_use_a_bounded_memory_budget_json_c_08cfa">"Results and evidence use a bounded memory budget. JSON/CSV export includes retained rows and eviction counts. Pausing stops new launches; cancel closes this attack\'s active connections."</string>
     <string name="ui_retained_result_count_3d46a">"Retained result count"</string>
     <string name="ui_retained_results_exported_68664">"Retained results exported"</string>
-    <string name="ui_retries_for_idempotent_methods_d419e">"Retries for idempotent methods"</string>
     <string name="ui_review_request_1077a">"Review request #"</string>
     <string name="ui_review_request_65fbe">"Review request  →"</string>
     <string name="ui_review_requests_before_they_leave_e5134">"Review requests before they leave"</string>
@@ -266,7 +265,6 @@
     <string name="ui_scanner_requires_a_captured_get_request_57b4d">"Scanner requires a captured GET request."</string>
     <string name="ui_scanner_requires_a_complete_captured_get_or_opt_in_post_5b10e">"Scanner requires a complete captured GET or opt-in POST request."</string>
     <string name="ui_scanner_requires_a_complete_get_or_post_request_7d604">"Scanner requires a complete GET or POST request."</string>
-    <string name="ui_search_host_path_method_status_f0b71">"Search host, path, method, status"</string>
     <string name="ui_search_payload_extract_status_or_error_ea1fc">"Search payload, extract, status or error"</string>
     <string name="ui_seed_url_8357c">"Seed URL"</string>
     <string name="ui_send_a_request_to_inspect_the_response_here_f2e06">"Send a request to inspect the response here."</string>

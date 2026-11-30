@@ -22,6 +22,8 @@ public final class HttpCodec {
         public String startLine;
         public final List<String[]> headers = new ArrayList<>();
         public byte[] body = new byte[0];
+        /** Original wire framing was EOF-delimited; normalization must not make it reusable. */
+        public boolean closeDelimited;
 
         public String header(String name) {
             for (String[] h : headers) if (h[0].equalsIgnoreCase(name)) return h[1];
@@ -210,6 +212,7 @@ public final class HttpCodec {
             message.body = new byte[(int) size];
             readExact(input, message.body, 0, message.body.length);
         } else if (!request) {
+            message.closeDelimited=true;
             ByteArrayOutputStream body = new ByteArrayOutputStream();
             byte[] buffer = new byte[16 * 1024];
             int countRead;

@@ -18,11 +18,11 @@ Captured Cookie/Authorization headers are reused only when their original Host/a
 | --- | --- | --- |
 | `headers` | Security headers/cookies | Passive hardening observations; CSP caveats, cookie attributes and prefix requirements. Missing headers do not prove an exploit. |
 | `reflection` | Contextual reflection | Unique harmless marker/custom tag, with HTML text, attribute, event-handler or JavaScript-block context. No JavaScript is executed. |
-| `sql-error` | SQL error differential | Apostrophe probe versus baseline and a benign control with the baseline status. New database-specific errors are tentative leads. |
-| `redirect` | External redirect | Unique destination under reserved `example.invalid`; checks Location and never follows the external redirect. |
+| `sql-error` | SQL error differential | Repeated apostrophe probes versus an exactly repeated baseline and a benign control with the baseline status. New database-specific errors are tentative leads. |
+| `redirect` | External redirect | Two fresh destinations under reserved `example.invalid`; checks Location against each marker, repeats the unchanged baseline/control and never follows the external redirect. |
 | `cors` | Credentialed CORS | Two distinct untrusted Origin values must each be reflected with credentials enabled. Actual sensitive-data access remains unproven. |
 | `template` | Template arithmetic | Two unique multiplication expressions (`{{…}}` or `${…}`) and a literal control. No function calls, commands or arbitrary code execution. |
-| `crlf` | Response-header injection | Encoded line-break marker must become an actual response header and be absent from baseline/control. Body reflection alone is insufficient. |
+| `crlf` | Response-header injection | Two fresh encoded line-break markers must each become their matching actual response-header value and be absent from baseline/control. Body reflection alone is insufficient. |
 | `host-header` | Forwarded Host reflection | Distinct X-Forwarded-Host markers, unique cache-buster URLs and no-store/no-cache request headers. Actual Host, routing and TLS hostname remain unchanged. No shared-cache poisoning or cross-user retrieval is attempted. |
 | `methods` | OPTIONS/TRACE | Reads advertised Allow methods and sends a credential-free TRACE marker. PUT/DELETE and other destructive methods are not invoked. TRACE omits captured headers and query parameters. |
 | `sql-boolean` | Boolean differential | Numeric insertion values only. Repeated baseline/true/false responses must be stable, with matching statuses and a meaningful body-length difference. Still tentative: application query languages or validation can mimic SQL behavior. No delays, extraction or data modification. |
@@ -54,7 +54,7 @@ Defaults: 20 pages, 150 total requests, two concurrent page workers, 250 ms glob
 
 Configurable bounds: 1–200 pages; 1–2000 total requests; 1–4 workers; 200–60000 ms spacing; depth 0–8; 1–24 points; 1–2000 probes per category. Baseline requests count toward the total. Probe counts are included by category in the report; reaching a category limit skips its further probes. Reaching the total budget ends the run with an explicit state.
 
-Results are capped at 500 findings and 200 transport errors. Response text/decompression is capped at 512 KiB; HTML tags, forms, attributes and JSON discovery have separate limits. Findings deduplicate by check, URL and insertion-point label. Proxy-wide admission and body limits apply in addition to scanner limits.
+Results are capped at 500 findings and 200 transport errors. Response text/decompression is capped at 512 KiB; HTML tags, forms, attributes and JSON discovery have separate limits. Findings deduplicate by check, URL and insertion-point label. The stable SHA-256 fingerprint of these fields is exported for explicit comparisons across reports; query values remain part of the identity, so distinct resources are not silently merged. Proxy-wide admission and body limits apply in addition to scanner limits.
 
 The ViewModel retains settings, selected request and report across Activity recreation without putting large bodies or credentials into saved-state Bundles. Leaving Scanner cancels the run; process death discards this ephemeral state.
 
@@ -71,6 +71,14 @@ Export supports:
 - **CSV**: quoted fields with confidence/explanation/evidence IDs; potentially spreadsheet-active leading characters are neutralized.
 
 Report export is explicit. Target URLs can contain application secrets even when sample values/key blocks are redacted; inspect the artifact before sharing it.
+
+## Repeatability and manual review
+
+SQL-error findings now require two probes with the same database-error signature, an exactly repeated baseline and a negative benign control. Redirect and CRLF findings require independently generated markers and an unchanged/benign control, suppressing one-off responses and cached-marker matches. CORS and template evidence must preserve baseline status; template retests must not merely return the literal second expression. Boolean differential still requires exact repeated baseline/true/false bodies. Truncated exchanges are conservatively excluded from active evidence and recorded as incomplete coverage, not treated as a clean negative result. Required controls and retests count toward the existing request/check budgets; exhausting a budget cannot publish the partial active lead.
+
+After a run completes, open a finding → **Review finding** and choose **Unreviewed**, **Manually confirmed**, **False positive** or **Accepted risk**. This is a separate user assessment: it never promotes automatic confidence or changes evidence. Review state survives Activity recreation with the in-memory report and is included in JSON/HTML/CSV exports. New runs start unreviewed, and triage is not automatically inherited across runs. Reports include check-specific remediation and CWE classification where applicable; classification alone does not prove an exploitable weakness. Reference examples: [CWE-1336 template engines](https://cwe.mitre.org/data/definitions/1336.html), [CWE-942 cross-domain policy](https://cwe.mitre.org/data/definitions/942.html), [CWE-548 directory listing](https://cwe.mitre.org/data/definitions/548.html). Like the report itself, review state is process-local until explicitly exported.
+
+`ScannerQualityCorpusTest` defines deterministic positive and negative transports for repeatable/one-off/dynamic SQL errors, fresh/cached redirects, fresh/cached/body-only CRLF, mismatched CORS status, truncated evidence and incomplete probe budgets. These are local regression fixtures, not a measured precision/recall corpus or a browser exploitation test. `ScannerActivityTest` exercises manual triage and rotation. See the current validation report for actual executed results.
 
 ## Practical limits
 

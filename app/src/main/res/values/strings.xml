@@ -126,4 +126,18 @@
     <string name="ws_example_url" translatable="false">wss://example.com/</string>
     <string name="payload_default_delay" translatable="false">500</string>
     <string name="workspace_busy">Workspace is busy. Wait for the current operation and retry.</string>
+    <string name="capture_apps_summary">VPN app selection: %1$s</string>
+    <string name="capture_apps_hint">To capture your browser, include it in Settings → Apps to capture, or select all apps. Changes apply after restarting capture.</string>
+    <string name="proxy_title">System HTTP proxy</string>
+    <string name="proxy_none">No HTTP proxy reported by Android</string>
+    <string name="proxy_direct">HTTP proxy: %1$s:%2$d</string>
+    <string name="proxy_loopback">Proxy on this device: %1$s:%2$d</string>
+    <string name="proxy_pac">Automatic proxy configuration (PAC) is enabled</string>
+    <string name="proxy_unavailable">Android proxy status is unavailable</string>
+    <string name="proxy_host_hidden">host hidden</string>
+    <string name="proxy_local_vpn_hint">Sprig captures traffic through a local VPN. No manual HTTP proxy is needed.</string>
+    <string name="proxy_loopback_hint">If this local proxy is no longer running, your browser can show ERR_PROXY_CONNECTION_FAILED. Sprig VPN capture needs no manual HTTP proxy. Review your system or Wi-Fi proxy settings.</string>
+    <string name="proxy_direct_hint">Android reports an HTTP proxy. An unreachable proxy can prevent browsing. Sprig VPN capture needs no manual HTTP proxy; review this setting if connections fail.</string>
+    <string name="proxy_pac_hint">Android may select a proxy for each URL using a PAC script. Sprig does not evaluate or display the script URL. Review the system or Wi-Fi proxy settings if browsing fails; Sprig VPN capture needs no manual HTTP proxy.</string>
+    <string name="proxy_open_settings">Open network settings</string>
 </resources>

@@ -58,7 +58,9 @@ public final class ProxyServer {
     private final CertificateAuthority authority;
     private final SocketProtector protector;
     private final SSLSocketFactory upstreamTls;
+    private final java.util.function.Supplier<Socket> socketFactory;
     private final Set<Socket> sockets = Collections.newSetFromMap(new ConcurrentHashMap<Socket, Boolean>());
+    private final Http1Pool http1Pool=new Http1Pool(socket->{sockets.remove(socket);close(socket);});
     private volatile boolean mitmEnabled = true;
     private volatile Set<String> scope = Collections.emptySet();
     private volatile ServerSocket listener;
@@ -74,7 +76,12 @@ public final class ProxyServer {
 
     /** Package-private trust injection for local TLS fixtures; the app always uses the system trust manager. */
     ProxyServer(SessionStore store, InterceptController intercept, File caDirectory, SocketProtector protector,
-                SSLSocketFactory upstreamTls) throws IOException {
+                SSLSocketFactory upstreamTls) throws IOException {this(store,intercept,caDirectory,protector,upstreamTls,Socket::new);}
+
+    /** Local fixture injection; production always creates ordinary platform sockets. */
+    ProxyServer(SessionStore store,InterceptController intercept,File caDirectory,SocketProtector protector,
+                SSLSocketFactory upstreamTls,java.util.function.Supplier<Socket> socketFactory)throws IOException {
+        this.socketFactory=java.util.Objects.requireNonNull(socketFactory);
         this.store = store;
         this.intercept = intercept;
         this.protector = protector;
@@ -113,6 +120,7 @@ public final class ProxyServer {
 
     public synchronized void start(int port) throws IOException {
         if (listener != null && !listener.isClosed()) return;
+        http1Pool.enable();
         ServerSocket server = new ServerSocket();
         server.setReuseAddress(true);
         try { server.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 32); }
@@ -132,6 +140,7 @@ public final class ProxyServer {
     public synchronized void stop() {
         ServerSocket current = listener;
         listener = null;
+        http1Pool.stop();
         close(current);
         webSockets.closeAll();
         for (Socket socket : sockets) close(socket);
@@ -477,11 +486,14 @@ public final class ProxyServer {
     private synchronized void releaseRequestBudget(Semaphore budget) {inFlightRequests--;budget.release();}
 
     private HttpCodec.Message performGranted(HttpCodec.Message request, Target target, Exchange exchange, String protocol, boolean preserveHost) throws IOException {
+        boolean poolable="HTTP/1.1".equals(protocol)&&("GET".equals(request.method())||"HEAD".equals(request.method()))
+                &&request.body.length==0&&request.header("Cookie")==null&&request.header("Authorization")==null
+                &&request.header("Proxy-Authorization")==null&&request.header("Upgrade")==null&&!connectionClose(request);
         HttpCodec.stripHopHeaders(request);
         request.startLine = request.method() + " " + target.path + " HTTP/1.1";
         if ((!target.fixed && !preserveHost) || request.header("Host") == null) request.set("Host", target.authority());
         String requestAuthority=preserveHost && request.header("Host")!=null ? request.header("Host") : target.authority();
-        request.set("Connection", "close");
+        request.set("Connection", poolable?"keep-alive":"close");
         HttpCodec.normalizeLength(request, false);
         captureRequest(exchange, request);
         if ("HTTP/3".equals(protocol)) {
@@ -492,6 +504,7 @@ public final class ProxyServer {
             return preserveHost ? client.execute(target.host,target.connectHost,target.port,request,requestAuthority)
                     : client.execute(target.host, target.connectHost, target.port, request);
         }
+        if(poolable)return performPooledHttp1(request,target,exchange);
         Socket origin = connect(target, protocol);
         try {
             boolean h2 = origin instanceof SSLSocket ? "h2".equals(Alpn.selected((SSLSocket) origin)) : "HTTP/2".equals(protocol);
@@ -508,23 +521,37 @@ public final class ProxyServer {
         } finally { sockets.remove(origin); close(origin); }
     }
 
+    private static boolean connectionClose(HttpCodec.Message message){for(String[] header:message.headers)if(header[0].equalsIgnoreCase("Connection"))for(String value:header[1].split(","))if(value.trim().equalsIgnoreCase("close"))return true;return false;}
+
+    private HttpCodec.Message performPooledHttp1(HttpCodec.Message request,Target target,Exchange exchange)throws IOException {
+        // Exact normalized request head intentionally isolates authority, headers, path and framing.
+        String key=target.connectHost+"\n"+target.port+"\n"+target.tls+"\n"+target.host+"\nHTTP/1.1\n"+request.headText();
+        Http1Pool.Lease lease=http1Pool.borrow(key);boolean reusable=false;
+        try{
+            CallCancellation.track(lease);
+            Socket origin=lease.socket();
+            if(origin==null){origin=connect(target,"HTTP/1.1",lease);lease.input(new BufferedInputStream(origin.getInputStream(),16*1024));}
+            CallCancellation.check();BufferedInputStream input=lease.input();if(input==null)throw new java.io.InterruptedIOException("Request cancelled");request.writeTo(origin.getOutputStream());
+            HttpCodec.Message response=HttpCodec.readResponse(input,request.method());
+            exchange.upstreamProtocol=response.startLine.split(" ",2)[0];
+            boolean framed="HEAD".equals(request.method())||response.status()==204||response.status()==304
+                    ||response.header("Content-Length")!=null||"chunked".equalsIgnoreCase(response.header("Transfer-Encoding"));
+            boolean close=connectionClose(response);
+            // Reject buffered surplus as well as EOF-delimited, upgraded or HTTP/1.0 responses.
+            reusable=framed&&!response.closeDelimited&&!close&&response.startLine.startsWith("HTTP/1.1 ")&&input.available()==0;
+            CallCancellation.check();return response;
+        }catch(IOException|RuntimeException error){reusable=false;throw error;}finally{lease.release(reusable);}
+    }
+
     private Socket connect(Target target) throws IOException {
         return connect(target, "AUTO");
     }
 
-    private Socket connect(Target target, String protocol) throws IOException {
-        Socket origin = new Socket();
-        CallCancellation.track(origin);
-        sockets.add(origin);
+    private Socket connect(Target target, String protocol) throws IOException {return connect(target,protocol,null);}
+
+    private Socket connect(Target target,String protocol,Http1Pool.Lease lease)throws IOException {
+        Socket origin = connectTcp(target,lease);
         try {
-            // Android's Socket creates its descriptor lazily; protect() needs a real unconnected FD.
-            origin.bind(null);
-            if (protector != null && !protector.protect(origin)) throw new IOException("Cannot exclude upstream socket from VPN");
-            origin.setTcpNoDelay(true);
-            origin.setSoTimeout(READ_TIMEOUT);
-            java.net.InetAddress resolved=com.ccs.sprig.core.net.HostResolver.resolve(target.connectHost,false);
-            CallCancellation.check();
-            origin.connect(new InetSocketAddress(resolved, target.port), CONNECT_TIMEOUT);
             if (target.tls) {
                 SSLSocket tls = (SSLSocket) upstreamTls.createSocket(origin, target.host, target.port, true);
                 SSLParameters parameters = tls.getSSLParameters();
@@ -533,11 +560,13 @@ public final class ProxyServer {
                 else if ("HTTP/2".equals(protocol)) Alpn.configure(parameters, "h2");
                 else Alpn.configure(parameters, "h2", "http/1.1");
                 tls.setSSLParameters(parameters);
+                if(lease!=null)lease.socket(tls);
                 tls.startHandshake();
                 sockets.remove(origin);
                 sockets.add(tls);
                 origin = tls;
             }
+            CallCancellation.check();
             return origin;
         } catch (IOException | RuntimeException e) {
             sockets.remove(origin);
@@ -545,6 +574,31 @@ public final class ProxyServer {
             if (e instanceof IOException) throw (IOException) e;
             throw new IOException("Cannot connect upstream", e);
         }
+    }
+
+    private Socket connectTcp(Target target,Http1Pool.Lease lease)throws IOException {
+        java.net.InetAddress resolved=com.ccs.sprig.core.net.HostResolver.resolve(target.connectHost,false);
+        for(int attempt=0;attempt<3;attempt++){
+            CallCancellation.check();Socket origin=socketFactory.get();
+            if(lease==null)CallCancellation.track(origin);else lease.socket(origin);
+            sockets.add(origin);boolean localCollision=false;
+            try{
+                // Materialize the descriptor before Android VPN protection; no request bytes exist yet.
+                try{origin.bind(null);}catch(java.net.BindException collision){localCollision=true;throw collision;}
+                if(protector!=null&&!protector.protect(origin))throw new IOException("Cannot exclude upstream socket from VPN");
+                origin.setTcpNoDelay(true);origin.setSoTimeout(READ_TIMEOUT);CallCancellation.check();
+                try{origin.connect(new InetSocketAddress(resolved,target.port),CONNECT_TIMEOUT);}catch(java.net.BindException collision){localCollision=true;throw collision;}
+                CallCancellation.check();return origin;
+            }catch(IOException|RuntimeException failure){
+                sockets.remove(origin);close(origin);CallCancellation.check();
+                // Only a local bind/connect collision can retry, at most three newly protected sockets.
+                // TLS, HTTP writes, stale pooled sockets and response errors are outside this loop.
+                if(localCollision&&attempt<2)continue;
+                if(failure instanceof IOException)throw (IOException)failure;
+                throw new IOException("Cannot connect upstream",failure);
+            }
+        }
+        throw new IOException("Cannot connect upstream after local port collisions");
     }
 
     private void relay(Socket client, InputStream input, OutputStream output, Target target, byte[] prefix) throws IOException {

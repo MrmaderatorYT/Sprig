@@ -7,15 +7,18 @@ android {
         applicationId 'com.ccs.sprig'
         minSdk 26
         targetSdk 36
-        versionCode 3
-        versionName '0.1.2 Preview'
-        testInstrumentationRunner 'com.ccs.sprig.validation.Stage04Instrumentation'
+        versionCode 4
+        versionName '0.2 Preview'
+        testInstrumentationRunner project.hasProperty('vpnProtocolTests') ? 'com.ccs.sprig.validation.VpnProtocolInstrumentation' : 'com.ccs.sprig.validation.Stage04Instrumentation'
     }
+    // Opt-in device instrumentation of the optimized release; normal release configuration is unchanged.
+    testBuildType project.hasProperty('deviceReleaseTests') ? 'release' : 'debug'
     buildTypes {
         release {
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (project.hasProperty('deviceReleaseTests')) proguardFiles 'proguard-device-tests.pro'
         }
     }
     compileOptions {

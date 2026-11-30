@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?><resources>
+<string name="intruder_safe_retries">Повтори лише для GET/HEAD/OPTIONS</string>
+<string name="intruder_retry_after">Враховувати Retry-After для 429/503 на всіх workers (до 60 с; відсутній/некоректний заголовок: 1 с). Це затримує наступні спроби й ніколи не повторює завершений запит зі зміною стану.</string>
+</resources>

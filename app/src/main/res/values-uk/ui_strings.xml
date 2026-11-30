@@ -48,7 +48,7 @@
     <string name="ui_captured_request_is_no_longer_available_create_a_new_te_e74c2">"Захоплений запит більше недоступний. Створіть новий шаблон явно."</string>
     <string name="ui_captured_request_is_no_longer_available_open_scanner_fr_7b4c3">"Захоплений запит більше недоступний. Для сканування без облікових даних відкрийте сканер з інструментів."</string>
     <string name="ui_captured_scanner_request_exceeds_64_kib_e9910">"Захоплений запит сканера перевищує 64 КіБ."</string>
-    <string name="ui_capturing_ipv4_traffic_locally_ipv6_blocked_a22ce">"Локальне захоплення IPv4 · IPv6 заблоковано"</string>
+    <string name="ui_capturing_ipv4_traffic_locally_ipv6_blocked_a22ce">"Локальне захоплення TCP та UDP · IPv4/IPv6"</string>
     <string name="ui_certificate_setup_5b9f5">"Налаштування сертифіката"</string>
     <string name="ui_check_categories_f571a">"Категорії перевірок"</string>
     <string name="ui_checks_5098d">"Перевірки"</string>
@@ -248,7 +248,6 @@
     <string name="ui_results_and_evidence_use_a_bounded_memory_budget_json_c_08cfa">"Результати та докази мають обмеження пам’яті. Експорт JSON/CSV містить збережені рядки та кількість вилучень. Пауза зупиняє нові запити; скасування закриває активні з’єднання цієї атаки."</string>
     <string name="ui_retained_result_count_3d46a">"Кількість збережених результатів"</string>
     <string name="ui_retained_results_exported_68664">"Збережені результати експортовано"</string>
-    <string name="ui_retries_for_idempotent_methods_d419e">"Повтори для ідемпотентних методів"</string>
     <string name="ui_review_request_1077a">"Перегляд запиту №"</string>
     <string name="ui_review_request_65fbe">"Переглянути запит →"</string>
     <string name="ui_review_requests_before_they_leave_e5134">"Переглядайте запити перед надсиланням"</string>
@@ -266,7 +265,6 @@
     <string name="ui_scanner_requires_a_captured_get_request_57b4d">"Сканер потребує захопленого GET-запиту."</string>
     <string name="ui_scanner_requires_a_complete_captured_get_or_opt_in_post_5b10e">"Сканер потребує повного захопленого GET-запиту або POST із явним дозволом."</string>
     <string name="ui_scanner_requires_a_complete_get_or_post_request_7d604">"Сканер потребує повного GET- або POST-запиту."</string>
-    <string name="ui_search_host_path_method_status_f0b71">"Пошук за хостом, шляхом, методом, статусом"</string>
     <string name="ui_search_payload_extract_status_or_error_ea1fc">"Пошук за даними, витягом, статусом або помилкою"</string>
     <string name="ui_seed_url_8357c">"Початкова URL-адреса"</string>
     <string name="ui_send_a_request_to_inspect_the_response_here_f2e06">"Надішліть запит, щоб переглянути відповідь тут."</string>

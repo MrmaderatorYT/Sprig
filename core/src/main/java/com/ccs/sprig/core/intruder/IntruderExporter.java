@@ -16,6 +16,7 @@ public final class IntruderExporter {
         Writer w=new OutputStreamWriter(output,StandardCharsets.UTF_8);IntruderAttack.Stats stats=attack.stats();List<IntruderResult> rows=attack.results();Collections.reverse(rows);
         w.write("{\"tool\":\"Sprig Intruder\",\"attackId\":"+attack.id+",\"target\":");string(w,attack.config.url);
         w.write(",\"type\":");string(w,attack.config.type.name());w.write(",\"protocol\":");string(w,attack.config.protocol);w.write(",\"state\":");string(w,attack.state().name());
+        w.write(",\"respectRetryAfter\":"+attack.config.respectRetryAfter+",\"retryAfterCapMillis\":60000");
         w.write(",\"combinations\":"+attack.plan.combinationCount()+",\"plannedCases\":"+stats.total+",\"requestsSent\":"+stats.dispatched+",\"completedCases\":"+stats.completed+",\"evictedResults\":"+stats.evicted+",\"results\":[");boolean first=true;
         for(IntruderResult row:rows) {
             if(!first)w.write(',');first=false;w.write("{\"number\":"+row.number+",\"status\":"+row.status+",\"durationMillis\":"+row.durationMillis+",\"responseLength\":"+row.responseLength+",\"attempts\":"+row.attempts+",\"matched\":"+row.matched+",\"payloads\":[");

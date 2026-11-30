@@ -25,7 +25,8 @@ Each set can have its own ordered processor pipeline, followed by the global pip
 - Pause stops new dispatches and allows already active requests to finish. Resume continues the same generated sequence.
 - Cancel closes only the attack's request-local sockets/QUIC handles through `CallCancellation`; unrelated capture and requests stay active.
 - Each attempt has a 1–120 second deadline. Canceled deadline tasks are removed from the scheduler queue.
-- Retries default to zero. Explicit retries are capped at two, apply only to GET/HEAD/OPTIONS/PUT/DELETE and transient transport errors or 502/503/504, and count against the global attempt budget. POST/PATCH are never automatically retried.
+- Retries default to zero. Explicit retries are capped at two, apply only to GET/HEAD/OPTIONS and transient transport errors or 502/503/504, and count against the global attempt budget. POST/PUT/DELETE/PATCH and other state-changing methods are never automatically retried.
+- **Honor Retry-After** is an explicit Attack options opt-in, disabled by default. HTTP 429/503 responses extend a monotonic cooldown shared by all workers before subsequent admissions. Integer seconds and RFC 1123 HTTP dates are accepted, bounded to 60 seconds; absent/invalid headers use a 1-second cooldown. Duplicate valid values choose the longest delay. Already active requests finish normally; Cancel interrupts the wait immediately. This does not itself retry any case or expand the attempt budget. Repeated rate limits can extend a run repeatedly, but there are no scheduled backoff tasks or unbounded queues.
 - One attack may run or pause at a time. Two recent runs remain in process memory; process death loses drafts/results. No captured secrets are automatically written to disk.
 
 ## Results, evidence and export
@@ -40,4 +41,4 @@ The core provides concrete Intruder modes and runtime controls; this does not cl
 
 ## Validation
 
-JVM tests cover all four mode sequences/counts, large lazy products and overflow, independent/global processors, Unicode/binary preservation, numeric boundaries, pause/resume, global pacing/concurrency, cancellation isolation, real origin socket cancellation, deadlines, retry/attempt budgets, result eviction, evidence/grep bounds and exports. A real local proxy fixture verifies binary POST bodies, recalculated length and retained Cookie/Authorization headers. No test contacts public targets.
+JVM tests cover all four mode sequences/counts, large lazy products and overflow, independent/global processors, Unicode/binary preservation, numeric boundaries, pause/resume, global pacing/concurrency, cancellation isolation, real origin socket cancellation, deadlines, retry/attempt budgets, result eviction, evidence/grep bounds and exports. A real local proxy fixture verifies binary POST bodies, recalculated length and retained Cookie/Authorization headers. New RetryAfterTest fixtures cover date/seconds parsing and malformed/oversized bounds, opt-in behavior, cooldown across workers, cancellation and non-retry of state-changing methods. Execution is recorded by the integrating change. No test contacts public targets.

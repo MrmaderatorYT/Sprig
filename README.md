@@ -1,27 +1,36 @@
 # Sprig — Android web security workspace
 
-**Sprig 0.1.2 Preview** (`versionCode=3`), пакет **`com.ccs.sprig`**. Увесь код застосунку, протокольних модулів, Scanner і серверної частини написаний на **Java**. Gradle — Groovy; немає Kotlin compiler plugin, Compose чи NDK-модуля. Інтерфейс — нативний Material Design 3.
+**Sprig 0.2 Preview** (`versionCode=4`), пакет **`com.ccs.sprig`**. Увесь код застосунку, протокольних модулів, Scanner і серверної частини написаний на **Java**. Gradle — Groovy; немає Kotlin compiler plugin, Compose чи NDK-модуля. Інтерфейс — нативний Material Design 3.
 
 Це самостійний інструмент для інспекції й тестування, а не ліцензійна копія продукту PortSwigger. HTTP/2, HTTP/3, WebSocket, Intruder, Scanner і Collaborator реалізовані; повна функціональна паритетність із Burp Suite Professional ще не заявляється.
+
+## Оновлення 0.2 Preview
+
+Додано явне локальне збереження зашифрованих [проєктів](docs/PROJECTS.md), [вкладки Repeater, імпорт cURL/HAR і розширений пошук](docs/WORKFLOWS.md), [IPv6 TCP/UDP](docs/IPV6.md) за доступної фізичної IPv6-мережі, [обмежене повторне використання HTTP/1.1 з’єднань](docs/HTTP1_POOL.md), opt-in Retry-After для Intruder, посилене підтвердження Scanner і [локальну діагностику](docs/DIAGNOSTICS.md). Налаштування показують ефективний системний HTTP-проксі; VPN не рекламує IPv6 за IPv4-only з’єднання. QPACK resource loader сумісний з Android29 після виправлення Java9 API.
+
+[Реліз 0.2](https://github.com/MrmaderatorYT/Sprig/releases/tag/v0.2-preview) · [Підписаний APK](https://github.com/MrmaderatorYT/Sprig/releases/download/v0.2-preview/Sprig-0.2-Preview-signed.apk) · [Підписаний AAB для Google Play](https://github.com/MrmaderatorYT/Sprig/releases/download/v0.2-preview/Sprig-0.2-Preview-signed.aab) · [Вихідні коди](https://github.com/MrmaderatorYT/Sprig/releases/download/v0.2-preview/Sprig-0.2-Preview-source.zip) · [Перевірки релізу](docs/RELEASE_0_2_PREVIEW.md).
+
+Протокольні перевірки через справжній VPN мають окремий [harness](docs/VPN_PROTOCOL_FIXTURES.md). [Журнал розробки](docs/DEVELOPMENT_2026_11_28.md) та [перевірка браузера](docs/BROWSER_NETWORK_2026_11_29.md) відрізняють JVM, test-variant, normal R8, емулятор і фізичний пристрій; вони не підтверджують повну API/OEM matrix чи максимальну продуктивність. Історичні 0.1.2 assets збережені окремо.
 
 ## Реалізовано
 
 | Можливість | Реалізація |
 | --- | --- |
-| VPN capture | Локальний `VpnService`, IPv4 TCP/UDP, вибір застосунків, системна згода й сповіщення |
+| VPN capture | Локальний `VpnService`, IPv4 та умовний IPv6 TCP/UDP, вибір застосунків, системна згода, сповіщення та network lifecycle |
 | HTTPS MITM | CA на інсталяцію, SNI, перевірка ланцюжка та hostname справжнього сервера |
 | HTTP/1 | HTTP/1.0/1.1, CONNECT, коректний framing і chunked, редагування та повтор |
 | HTTP/2 | TLS ALPN на Android 10+/API 29+, h2c prior knowledge, multiplexing, HPACK/Huffman, flow control, RESET/GOAWAY |
 | HTTP/3 | Справжній QUIC v1/v2 + TLS 1.3 + QPACK, UDP MITM, збереження IP/порту призначення, окремий Repeater client |
 | Intercept | Forward / Drop / редагування HTTP/1, HTTP/2 і HTTP/3 через спільний шлях обробки |
-| Repeater | AUTO / HTTP/1.1 / HTTP/2 / HTTP/3; явний протокол не маскується fallback-ом |
+| Repeater | AUTO / HTTP/1.1 / HTTP/2 / HTTP/3, до 8 вкладок, request revisions, закладки, пошук у відповіді, імпорт cURL/HAR |
 | WebSocket | ws/wss MITM через HTTP/1 Upgrade, text/binary, fragmentation, live history, hold/edit/drop, replay і ручний клієнт |
 | Intruder | Sniper, Battering ram, Pitchfork, Cluster bomb; lazy payloads, per-set processing, pacing, pause/resume/cancel, grep/extract, bounded results, CSV/JSON |
 | Scanner | 16 категорій, query/header/form/JSON insertion points, контрольовані captured POST, evidence/control, confidence, скасування, JSON/HTML/CSV |
 | Collaborator | Власний Java OAST-сервер DNS UDP/TCP, HTTP/HTTPS, SMTP/STARTTLS/SMTPS; Android-клієнт, приватні payload-и, polling, revoke, JSON |
-| Інші інструменти | HTTP history і пошук, HAR, Decoder, Comparer, до 500 payload replay із затримкою |
+| Проєкти й діагностика | Явні локальні Keystore-encrypted snapshots, квоти, archive/delete; opt-in resource samples та JSON export |
+| Інші інструменти | HTTP history з пошуком у заголовках/тілах та DiffUtil, streaming HAR, Decoder, Comparer, до 500 payload replay із затримкою |
 
-HTTP/2 використовує Netty для HPACK; HTTP/3 — Java Kwik/Agent15 та QPACK. Android-порти `quic` і `qpack` прибирають настільний JMX-monitor та несумісний із ранніми Android `readNBytes`. Вихідні коди, точні зміни та LGPL-тексти включені. Деталі — [third-party notices](docs/THIRD_PARTY.md).
+HTTP/2 використовує Netty для HPACK; HTTP/3 — Java Kwik/Agent15 та QPACK. Android-порти `quic` і `qpack` прибирають настільний JMX-monitor та несумісні з ранніми Android `readNBytes` і `Stream.dropWhile`. Вихідні коди, точні зміни та LGPL-тексти включені. Деталі — [third-party notices](docs/THIRD_PARTY.md).
 
 ## Збірка
 
@@ -38,18 +47,20 @@ HTTP/2 використовує Netty для HPACK; HTTP/3 — Java Kwik/Agent15
 - Debug APK: `app/build/outputs/apk/debug/app-debug.apk`.
 - R8 release APK: `app/build/outputs/apk/release/app-release-unsigned.apk`; для розповсюдження потрібен ваш ключ підпису.
 - Java-сервер: `collaborator-server/build/distributions/collaborator-server-0.3.0.zip`.
-- Старі локальні preview-артефакти підписані debug-ключем. GitHub Release **0.1.1 Preview** містить APK, підписаний власним release-ключем розробника. Ключ і пароль не включені у вихідні коди.
+- Старі локальні preview-артефакти підписані debug-ключем. GitHub Release **0.2 Preview** містить APK та AAB, підписаний власним release-ключем розробника. Ключ і пароль не включені у вихідні коди.
 
 ## Перший запуск і протоколи
 
 1. Встановіть Sprig на Android 8.0+; для TLS HTTP/2 потрібен Android 10+. HTTP/3 перевіряє доступність потрібних JCA-алгоритмів під час запуску.
 2. Settings → Export CA certificate. Встановіть CA через Android Security → Install a certificate → CA certificate. Нова назва пакета означає окрему інсталяцію й окремий CA від попереднього Canopy.
 3. Задайте Scope і застосунки. Порожній Scope означає всі домени. Для зміни вибору застосунків / HTTP/3 / QUIC перезапустіть capture.
-4. Start capture → стандартна згода Android VPN. Клієнт, який довіряє CA, зможе передавати HTTP/1, HTTP/2 або HTTP/3 через MITM.
+4. Start capture → повідомлення про обробку даних і явна згода → стандартний запит Android VPN (якщо дозвіл ще не надано). Клієнт, який довіряє CA, зможе передавати HTTP/1, HTTP/2 або HTTP/3 через MITM.
 5. HTTP history показує протокол запиту; деталі також показують відмінний upstream-протокол. Редактор працює з HTTP/1-текстовим представленням; Sprig кодує його у відповідний wire format.
 6. Для повтору: деталі → Send to → Repeater. У списку Protocol виберіть AUTO або потрібний протокол. AUTO погоджує HTTP/2 чи HTTP/1.1; HTTP/3 вибирається явно.
 
 CA-довіра залежить від клієнта. Для власного debug Android-застосунку можна використати `network-security-config` з `debug-overrides` і `<certificates src="user" />`. Це не змінює політику інших програм. [Android CA configuration](https://developer.android.com/privacy-and-security/security-config).
+
+Якщо браузер показує `ERR_PROXY_CONNECTION_FAILED`, перевірте Settings → System HTTP proxy: для локального VPN Sprig ручний HTTP-проксі не потрібен. Старий системний проксі може діяти навіть за Wi-Fi proxy = None. Також включіть браузер у вибір застосунків і перезапустіть захоплення. `ERR_CERT_AUTHORITY_INVALID` окремо означає, що клієнт не довіряє CA; встановлюйте лише публічний CA саме з поточної інсталяції Sprig у своєму тестовому середовищі.
 
 ## WebSocket
 
@@ -115,12 +126,12 @@ SHA-256 та fingerprint підпису наведено в release assets/notes
 
 При першому запуску з’являється попередження про відкриту бету. Підтвердження зберігається після «Зрозуміло»; перезапуск або поворот перед підтвердженням не приховує попередження. Його можна відкрити повторно в налаштуваннях. Відгуки: **cybercraftstudiopro@gmail.com**. Кнопка відкриває поштову чернетку лише з адресою й темою: жодних captures, вкладень або діагностики автоматично не додається і не надсилається.
 
-[Поточний реліз](https://github.com/MrmaderatorYT/Sprig/releases/tag/v0.1.1-preview) · [Сторінка EN/UK](https://mrmaderatoryt.github.io/Sprig/) · [Перевірки 0.1.1](docs/RELEASE_0_1_1_PREVIEW.md). Попередні release-звіти нижче/вище зберігають власні версії та факти.
+[Історичний реліз 0.1.1](https://github.com/MrmaderatorYT/Sprig/releases/tag/v0.1.1-preview) · [Сторінка EN/UK](https://mrmaderatoryt.github.io/Sprig/) · [Перевірки 0.1.1](docs/RELEASE_0_1_1_PREVIEW.md). Попередні release-звіти нижче/вище зберігають власні версії та факти.
 
 ## Privacy hardening 0.1.2 Preview
 
 [Аудит Data safety](docs/PRIVACY_AUDIT.md) · [Privacy policy EN/UK](https://mrmaderatoryt.github.io/Sprig/privacy.html) · [Реліз0.1.2](https://github.com/MrmaderatorYT/Sprig/releases/tag/v0.1.2-preview).
 
-Вибір VPN читає лише launcher-програми на явну дію користувача; вибір зберігається локально. Вимкнено необов’язкову автоматичну ініціалізацію завантажуваних emoji-шрифтів AndroidX. Перед кожним запуском VPN потрібна згода з описом обробки чутливого трафіку й передавання адресатам. Історія захоплення локальна; сам мережевий трафік передається початковим адресатам. Звіти аудиту не є гарантією відсутності будь-якого передавання даних або схвалення Google Play. Нова перевірка мережі на Android-пристрої не виконана: підключеного пристрою немає.
+Вибір VPN читає лише launcher-програми на явну дію користувача; вибір зберігається локально. Вимкнено необов’язкову автоматичну ініціалізацію завантажуваних emoji-шрифтів AndroidX. Перед кожним запуском VPN потрібна згода з описом обробки чутливого трафіку й передавання адресатам. Історія захоплення локальна; сам мережевий трафік передається початковим адресатам. Звіти аудиту не є гарантією відсутності будь-якого передавання даних або схвалення Google Play. Під час того аудиту 0.1.2 нова перевірка мережі на Android-пристрої не виконувалась; пізніші device results наведено у звітах розробки та поточного релізу.
 
 Перевірки privacy-релізу: [0.1.2 release report](docs/RELEASE_0_1_2_PREVIEW.md). Клієнт Collaborator використовує сталий User-Agent без стандартних відомостей Android про модель/збірку.

@@ -5,7 +5,7 @@ All repository code is Java; Android uses native Material 3 views. Gradle is Gro
 ## Packet and request paths
 
 ```text
-Selected apps → Android VpnService TUN (IPv4)
+Selected apps → Android VpnService TUN (IPv4/IPv6 TCP/UDP)
   TCP 80/443/8080/8443 → local proxy → optional TLS MITM / ALPN
       HTTP/1 codec or HTTP/2 framing + Netty HPACK
       → shared Intercept → bounded upstream admission → origin HTTP/1 or HTTP/2
@@ -17,7 +17,9 @@ Selected apps → Android VpnService TUN (IPv4)
 
 All origin TLS paths verify certificate trust and hostname. The original IP/port stays pinned for transparent capture. Explicit Repeater selects its origin from the URL and request path from the editor. Redirects are returned, never automatically followed by the transport.
 
-IPv6 is routed into the interface and dropped to avoid silent bypass. Fragmented IPv4, general ICMP, IPv6-only DNS/NAT64 and ECH need further support. Underlying IPv4 DNS resolvers are reused; public resolvers are fallback only.
+IPv4 and bounded IPv6 TCP/UDP enter the same protected bridge. Unsupported IPv6 extension/fragment semantics are dropped before flow allocation (see IPV6.md). Fragmented IPv4, general ICMP/ICMPv6, IPv6-only/NAT64 acceptance and ECH need further support. Underlying IPv4/IPv6 DNS resolvers are reused; public resolvers remain fallback only.
+
+VPN IPv6 advertisement follows a snapshot of the physical link: a usable IPv6 address and unicast default route are required. IPv6 DNS is omitted when that family is unavailable; no `allowFamily` bypass or origin-address rewrite is used. Address/route/family changes trigger serialized lifecycle reconciliation. This prevents an IPv4-only Wi-Fi connection from falsely appearing IPv6-capable to browsers. See [BROWSER_NETWORK_2026_11_29.md](BROWSER_NETWORK_2026_11_29.md).
 
 ## Modules
 
@@ -45,16 +47,16 @@ Original LGPL source JARs, complete modified source modules, patch descriptions 
 - Scanner/Intruder cancellation owns only scoped sockets/QUIC handles. Closing is done away from the UI thread. UI work queues are bounded and reject excess actions explicitly.
 - OAST server:128 sessions,24-hour TTL,256 events/2 MiB each,16 MiB aggregate,256 KiB JSON pages. Separate public-callback and management worker pools; SMTP/TCP DNS have absolute connection deadlines.
 - CA keys stay in app-private no-backup storage, public certificate export excludes the key. Keys are not hardware-backed in this version.
-- Traffic, reports and OAST sessions are process-local and ephemeral. HAR/JSON export is explicit and may contain sensitive target data. Collaborator API credentials never appear in callback domains or polling URLs.
+- Traffic, reports and OAST sessions are process-local and ephemeral by default. Explicit user-saved projects persist HTTP history and current Repeater drafts in AES-GCM encrypted no-backup files backed by an Android Keystore key; no network jobs resume. See PROJECTS.md for quotas and key-loss behavior. HAR/JSON export is explicit and may contain sensitive target data. Collaborator API credentials never appear in callback domains or polling URLs.
 
 ## Performance and verification
 
 Buffered protocol parsing, bounded queues/bodies, cached leaf credentials, batched UI refresh, independent HTTP/2 stream dispatch and R8/resource shrinking are implemented. Large drafts live in process memory rather than Android saved-state parcels. The QUIC source port creates no JMX monitor thread.
 
-Fresh origin connections are used per exchange. Pooling, resumption and streaming bodies remain pending. Stage0.4 adds one shared retained-owner byte budget for history, WebSocket and Intruder; transient protocol/native/UI/snapshot memory is not universally reserved. See MEMORY_BUDGET.md. Host unpaced testing also exposes ephemeral-port/TIME_WAIT exhaustion, so the reproducible load harness offers explicit pacing. Current controls do not prove maximum throughput or battery efficiency. Initial Pixel7a/API37 debug runtime and HTTP/IPv4 VpnService evidence are recorded in STAGE_0_4.md. Other API/OEM/browser protocols, sustained profiling and radio/battery validation remain pending.
+Fresh origin connections remain the default. Forced HTTP/1.1 bodyless GET/HEAD without Cookie/Authorization/Proxy-Authorization can reuse a bounded idle pool keyed by the exact route, TLS identity and normalized request head. Other protocols/methods use fresh connections. General pooling, resumption and streaming bodies remain pending; see HTTP1_POOL.md. Stage0.4 adds one shared retained-owner byte budget for history, WebSocket and Intruder; transient protocol/native/UI/snapshot memory is not universally reserved. See MEMORY_BUDGET.md. Host unpaced testing also exposes ephemeral-port/TIME_WAIT exhaustion, so the reproducible load harness offers explicit pacing. Current controls do not prove maximum throughput or battery efficiency. Initial Pixel7a/API37 debug runtime and HTTP/IPv4 VpnService evidence are recorded in STAGE_0_4.md. Other API/OEM/browser protocols, sustained profiling and radio/battery validation remain pending.
 
 See `VALIDATION.md`, `DEVICE_TESTING.md`, `WEBSOCKET.md`, `INTRUDER.md`, `SCANNER.md`, `HTTP3.md` and `COLLABORATOR.md` for concrete checks and deployment requirements.
 
-## Privacy boundaries (0.1.2)
+## Privacy boundaries (0.1.2 plus unreleased projects)
 
-Launcher-app catalog is queried on demand on the UI work queue. Only the selected package names persist in private preferences, consumed by VpnService.Builder; catalog data is not a network/export input. Before user-started capture, a DialogFragment requires explicit disclosure consent ahead of normal Android permission flow. Captures are process-local, while upstream traffic still leaves the device. EmojiCompat automatic downloadable-font initialization is disabled; platform font rendering remains. Detailed dependency/DEX evidence and limits: [PRIVACY_AUDIT.md](PRIVACY_AUDIT.md).
+Launcher-app catalog is queried on demand on the UI work queue. Only the selected package names persist in private preferences, consumed by VpnService.Builder; catalog data is not a network/export input. Before user-started capture, a DialogFragment requires explicit disclosure consent ahead of normal Android permission flow. Captures are process-local by default; explicit encrypted project snapshots are the local persistence exception. The development disclosure describes that choice. Upstream traffic still leaves the device. EmojiCompat automatic downloadable-font initialization is disabled; platform font rendering remains. Detailed dependency/DEX evidence and limits: [PRIVACY_AUDIT.md](PRIVACY_AUDIT.md).

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="workflow_tabs">Tabs</string>
+    <string name="workflow_new_tab">New</string>
+    <string name="workflow_tab_actions">Tab actions</string>
+    <string name="workflow_history">Request history</string>
+    <string name="workflow_save_revision">Save revision</string>
+    <string name="workflow_limit">Repeater workspace limit reached</string>
+    <string name="workflow_rename">Rename tab</string>
+    <string name="workflow_bookmark">Toggle bookmark</string>
+    <string name="workflow_close_tab">Close tab</string>
+    <string name="workflow_copy_redacted">Copy with redaction</string>
+    <string name="workflow_name">Tab name</string>
+    <string name="workflow_copy">Copy</string>
+    <string name="workflow_redaction_notice">Query values, known credential headers and body are omitted. Secrets in paths or custom headers can remain. Review the copied text before sharing; it is not a replayable request.</string>
+    <string name="workflow_import">Import cURL / HAR</string>
+    <string name="workflow_import_hint">Paste a curl command or HAR JSON; imports never execute automatically</string>
+    <string name="workflow_open_file">Open file</string>
+    <string name="workflow_import_failed">Could not import request</string>
+    <string name="workflow_find_response">Find in response (case sensitive)</string>
+    <string name="workflow_search_history">Search URL, headers or captured body</string>
+</resources>

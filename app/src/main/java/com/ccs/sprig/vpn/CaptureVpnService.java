@@ -14,6 +14,7 @@ import android.net.ConnectivityManager;
 import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
 import android.net.VpnService;
 import android.os.Build;
 import android.os.ParcelFileDescriptor;
@@ -21,12 +22,9 @@ import android.os.ParcelFileDescriptor;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.net.DatagramSocket;
-import java.net.Inet4Address;
-import java.net.InetAddress;
 import java.net.Socket;
 import java.util.Collections;
 import java.util.HashSet;
-import java.util.LinkedHashSet;
 import java.util.Set;
 import com.ccs.sprig.core.net.LatestTaskExecutor;
 
@@ -62,6 +60,11 @@ public final class CaptureVpnService extends VpnService {
     private volatile int latestStartId;
     private volatile long handledGeneration;
     private volatile CaptureHandle engine;
+    private ConnectivityManager connectivity;
+    private ConnectivityManager.NetworkCallback networkCallback;
+    private String networkSignature;
+    private volatile boolean networkWaiting, restartForNetwork;
+    private volatile boolean destroyed;
     interface CaptureHandle {void start();void close();long bytesUp();long bytesDown();}
     interface CaptureFactory {CaptureHandle create(long command,TunEngine.Listener listener)throws Exception;}
     private CaptureFactory captureFactory=this::createCapture;
@@ -88,11 +91,14 @@ public final class CaptureVpnService extends VpnService {
         channel.setDescription(UiText.get(R.string.ui_local_vpn_capture_status_and_stop_control_b4640));
         channel.setShowBadge(false);
         getSystemService(NotificationManager.class).createNotificationChannel(channel);
+        observeNetworks();
     }
     @Override public int onStartCommand(Intent intent,int flags,int startId) {
         synchronized(commandLock){
             latestStartId=startId;
+            boolean wasStarting=desiredStart;
             desiredStart=intent!=null&&ACTION_START.equals(intent.getAction());
+            if(desiredStart&&!wasStarting){networkWaiting=false;restartForNetwork=false;}
             if(desiredStart){
                 Notification notice=notification(UiText.get(R.string.ui_starting_local_capture_1552f));
                 if(Build.VERSION.SDK_INT>=34)startForeground(NOTIFICATION_ID,notice,ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
@@ -112,12 +118,20 @@ public final class CaptureVpnService extends VpnService {
                 if(pending!=null&&pending.epoch==engineEpoch.get()&&current==this)error=message(pending.error);
                 shutdownCaptureLocked(true,token);stopLatest(token,startId);return;
             }
-            if(active&&current==this&&pending==null){updateNotification(UiText.get(R.string.ui_capturing_ipv4_traffic_locally_ipv6_blocked_a22ce));return;}
+            if(networkWaiting&&engine!=null){
+                // Retain the TUN while offline rather than deliberately allowing a bypass.
+                current=this;active=true;restartForNetwork=false;
+                updateNotification(getString(R.string.vpn_waiting_network));notifyState();return;
+            }
+            if(active&&current==this&&pending==null&&!restartForNetwork){updateNotification(UiText.get(R.string.ui_capturing_ipv4_traffic_locally_ipv6_blocked_a22ce));return;}
             try{
                 shutdownCaptureLocked(false,token);
                 if(token!=generation.get()||!desiredStart)return;
                 if(current!=null&&current!=this){CaptureVpnService old=current;old.generation.incrementAndGet();old.shutdownCapture(false);}
-                current=this;error="";previousUp=0;previousDown=0;
+                boolean migrating=restartForNetwork;
+                restartForNetwork=false;
+                current=this;error="";
+                if(!migrating){previousUp=0;previousDown=0;}
                 long epoch=engineEpoch.incrementAndGet();
                 CaptureHandle created=captureFactory.create(token,failure->onEngineFailure(epoch,failure));engine=created;
                 if(token!=generation.get()||!desiredStart){finishSupersededStartup(token,startId,epoch);return;}
@@ -158,10 +172,8 @@ public final class CaptureVpnService extends VpnService {
             PendingIntent configureIntent=PendingIntent.getActivity(this,0,configure,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
             Builder builder=new Builder().setSession(UiText.get(R.string.ui_sprig_local_inspection_5c7c0))
                     .setMtu(1500).setBlocking(true)
-                    .addAddress("10.89.0.2",32).addRoute("0.0.0.0",0)
-                    .addAddress("fd89:ca:70::2",128).addRoute("::",0)
                     .setConfigureIntent(configureIntent);
-            addUnderlyingDnsServers(builder);
+            UnderlyingNetworkConfig.read(connectivity).configure(builder);
             if(Build.VERSION.SDK_INT>=29) builder.setMetered(false);
             Set<String> selected=new HashSet<>(preferences.getStringSet("selected_apps",Collections.emptySet()));
             selected.remove(getPackageName());
@@ -220,40 +232,42 @@ public final class CaptureVpnService extends VpnService {
                 .setCategory(Notification.CATEGORY_SERVICE).build();
     }
     private void updateNotification(String text) { getSystemService(NotificationManager.class).notify(NOTIFICATION_ID,notification(text)); }
-    private void addUnderlyingDnsServers(Builder builder) {
-        ConnectivityManager connectivity=getSystemService(ConnectivityManager.class);
-        Set<InetAddress> servers=new LinkedHashSet<>();
-        if(connectivity!=null) {
-            Network activeNetwork=connectivity.getActiveNetwork();
-            NetworkCapabilities activeCapabilities=activeNetwork==null ? null:connectivity.getNetworkCapabilities(activeNetwork);
-            if(isUnderlyingInternet(activeCapabilities)) {
-                collectIpv4Dns(connectivity,activeNetwork,servers);
-            } else {
-                // The current default can still be a VPN being replaced; never reuse its resolver.
-                // Prefer a validated physical network before trying an unvalidated Internet network.
-                Network[] networks=connectivity.getAllNetworks();
-                for(int pass=0;pass<2 && servers.isEmpty();pass++) {
-                    for(Network network:networks) {
-                        NetworkCapabilities capabilities=connectivity.getNetworkCapabilities(network);
-                        if(!isUnderlyingInternet(capabilities)) continue;
-                        if(pass==0 && !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) continue;
-                        collectIpv4Dns(connectivity,network,servers);
-                        if(!servers.isEmpty()) break;
-                    }
-                }
-            }
+    /** Observe physical Internet networks, never this VPN's own changing capabilities. */
+    private void observeNetworks() {
+        connectivity=getSystemService(ConnectivityManager.class);
+        if(connectivity==null)return;
+        networkSignature=physicalSignature();
+        networkCallback=new ConnectivityManager.NetworkCallback(){
+            @Override public void onAvailable(Network n){physicalChanged();}
+            @Override public void onLost(Network n){physicalChanged();}
+            @Override public void onCapabilitiesChanged(Network n,NetworkCapabilities c){physicalChanged();}
+            @Override public void onLinkPropertiesChanged(Network n,LinkProperties p){physicalChanged();}
+        };
+        try{connectivity.registerNetworkCallback(new NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build(),networkCallback);}
+        catch(RuntimeException unavailable){networkCallback=null;}
+    }
+    private String physicalSignature(){
+        return UnderlyingNetworkConfig.read(connectivity).signature;
+    }
+    private void physicalChanged(){
+        String signature=physicalSignature();
+        synchronized(commandLock){
+            if(destroyed||signature.equals(networkSignature))return;
+            networkSignature=signature;
+            if(current!=this||!desiredStart)return;
+            networkChanged(!signature.isEmpty());
         }
-        if(servers.isEmpty()) builder.addDnsServer("1.1.1.1").addDnsServer("9.9.9.9");
-        else for(InetAddress server:servers) builder.addDnsServer(server);
     }
-    private static boolean isUnderlyingInternet(NetworkCapabilities capabilities) {
-        return capabilities!=null && !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
-                && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
-    }
-    private static void collectIpv4Dns(ConnectivityManager connectivity,Network network,Set<InetAddress> servers) {
-        LinkProperties properties=connectivity.getLinkProperties(network);
-        if(properties!=null) for(InetAddress server:properties.getDnsServers())
-            if(server instanceof Inet4Address) servers.add(server);
+    /** Kept separate for deterministic lifecycle tests; no automatic restart after Stop/revoke. */
+    void networkChanged(boolean available){
+        synchronized(commandLock){
+            if(destroyed||current!=this||!desiredStart)return;
+            networkWaiting=!available;restartForNetwork=true;
+            long token=generation.incrementAndGet();int id=latestStartId;
+            lifecycle.executeLatest(()->reconcile(token,id));
+        }
     }
     private void notifyState() { sendBroadcast(new Intent(ACTION_STATE).setPackage(getPackageName())); }
     @Override public void onRevoke(){
@@ -261,7 +275,8 @@ public final class CaptureVpnService extends VpnService {
         // Cleanup/stopSelf is serialized above; VpnService's default synchronous stop must not race a newer START.
     }
     @Override public void onDestroy(){
-        synchronized(commandLock){desiredStart=false;generation.incrementAndGet();lifecycle.closeAfter(this::shutdownCapture);}
+        synchronized(commandLock){destroyed=true;desiredStart=false;generation.incrementAndGet();lifecycle.closeAfter(this::shutdownCapture);}
+        if(networkCallback!=null&&connectivity!=null)try{connectivity.unregisterNetworkCallback(networkCallback);}catch(RuntimeException ignored){}
         super.onDestroy();
     }
 }

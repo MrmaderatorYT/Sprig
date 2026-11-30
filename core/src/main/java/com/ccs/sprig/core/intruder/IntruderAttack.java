@@ -39,7 +39,7 @@ public final class IntruderAttack {
     private final ThreadPoolExecutor workers;
     private final Thread coordinator;
     private volatile State state=State.RUNNING;private volatile boolean cancelled;
-    private long dispatched,completed,errors,evicted,memory,nextLaunch,finishedMillis;private int active;
+    private long dispatched,completed,errors,evicted,memory,nextLaunch,backoffUntil,finishedMillis;private int active;
     private String message="";
     private final long startedMillis=System.currentTimeMillis();
     IntruderAttack(long id,IntruderConfig config,IntruderEngine.Transport transport,MemoryBudget budget) {
@@ -98,7 +98,7 @@ public final class IntruderAttack {
         IntruderPlan.Case item;
         try{item=plan.caseAt(index);}catch(Exception e){item=new IntruderPlan.Case(index,-1,new byte[0],Collections.emptyList());return new IntruderResult(config,item,null,safe(e),0,0);}
         String method=new String(item.rawRequest,0,Math.min(item.rawRequest.length,32),StandardCharsets.ISO_8859_1).split(" ",2)[0];
-        boolean retrySafe=method.equals("GET")||method.equals("HEAD")||method.equals("OPTIONS")||method.equals("PUT")||method.equals("DELETE");
+        boolean retrySafe=method.equals("GET")||method.equals("HEAD")||method.equals("OPTIONS");
         Exchange exchange=null;String failure="";int attempts=0;long duration=0;
         for(int attempt=0;attempt<=config.retries&&!cancelled;attempt++) {
             CallCancellation.Token token=new CallCancellation.Token();AtomicBoolean expired=new AtomicBoolean(),finished=new AtomicBoolean();ScheduledFuture<?> timeout=null;
@@ -111,6 +111,7 @@ public final class IntruderAttack {
                     finished.compareAndSet(false,true);
                     if(expired.get())throw new IOException("Request timed out after "+config.timeoutMillis+" ms");
                     failure=exchange.error==null?"":exchange.error;
+                    observeBackoff(exchange);
                 }catch(IOException|RuntimeException e){failure=expired.get()?"Request timed out after "+config.timeoutMillis+" ms":cancelled?"Attack cancelled":safe(e);exchange=null;}
                 finally{duration+=Math.max(0,TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-began));}
             }catch(InterruptedException e){Thread.currentThread().interrupt();return attempts==0?null:new IntruderResult(config,item,exchange,"Attack cancelled",attempts,duration);}
@@ -123,12 +124,18 @@ public final class IntruderAttack {
         }
         return attempts==0?null:new IntruderResult(config,item,exchange,failure,attempts,duration);
     }
+    private void observeBackoff(Exchange exchange) {
+        if(!config.respectRetryAfter||exchange==null||(exchange.status!=429&&exchange.status!=503))return;
+        long delay=RetryAfter.delayMillis(exchange.responseHeaders,System.currentTimeMillis());
+        synchronized(gate){long now=System.nanoTime(),candidate=now+TimeUnit.MILLISECONDS.toNanos(delay);if(candidate-now>backoffUntil-now)backoffUntil=candidate;message="Server cooldown: "+delay+" ms (Retry-After, capped at 60 s)";gate.notifyAll();}
+        changed();
+    }
     private boolean admit(CallCancellation.Token token)throws InterruptedException {
         synchronized(gate) {
             for(;;) {
                 if(cancelled||dispatched>=config.requestBudget)return false;
                 if(state==State.PAUSED){gate.wait();continue;}
-                long now=System.nanoTime(),wait=nextLaunch-now;
+                long now=System.nanoTime(),wait=Math.max(nextLaunch-now,backoffUntil-now);
                 if(wait>0){TimeUnit.NANOSECONDS.timedWait(gate,wait);continue;}
                 nextLaunch=now+TimeUnit.MILLISECONDS.toNanos(config.intervalMillis);dispatched++;active++;tokens.add(token);return true;
             }

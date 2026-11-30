@@ -3,5 +3,14 @@ android {
     namespace 'com.ccs.sprig.fixture'
     compileSdk 36
     defaultConfig { applicationId 'com.ccs.sprig.fixture'; minSdk 26; targetSdk 36; versionCode 1; versionName '0.4-fixture' }
-    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    compileOptions { coreLibraryDesugaringEnabled true; sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+
+android.packaging {
+    resources.excludes += ['META-INF/versions/**', 'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA', 'META-INF/DEPENDENCIES', 'META-INF/INDEX.LIST', 'META-INF/services/reactor.blockhound.integration.BlockHoundIntegration']
+    resources.merges += ['META-INF/io.netty.versions.properties', 'META-INF/LICENSE*', 'META-INF/NOTICE*']
+}
+dependencies {
+    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
+    implementation project(':core')
 }

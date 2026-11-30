@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?><resources>
+<string name="projects_title">Local projects</string>
+<string name="projects_intro">Save HTTP history and Repeater tabs explicitly. Projects are encrypted with Android Keystore and excluded from backup. Uninstalling Sprig or losing the key makes them unrecoverable. Opening a project replaces current history and tabs; no requests are sent.</string>
+<string name="projects_quota">Limits: 20 projects, 4 MiB per snapshot, 32 MiB on disk. Archives count toward the quota.</string>
+<string name="projects_new">Save current session as a new project</string>
+<string name="projects_empty">No saved projects</string>
+<string name="projects_name">Project name</string>
+<string name="projects_open">Open project</string>
+<string name="projects_overwrite">Replace saved snapshot with current session</string>
+<string name="projects_rename">Rename</string>
+<string name="projects_archive">Archive</string>
+<string name="projects_unarchive">Unarchive</string>
+<string name="projects_delete">Delete permanently</string>
+<string name="projects_confirm_open">Replace the current HTTP history and Repeater tabs with this saved project? Unsaved changes will be lost. Network jobs will not be restarted.</string>
+<string name="projects_confirm_overwrite">Replace this saved snapshot with the current HTTP history and Repeater tabs? The previous saved snapshot will be replaced.</string>
+<string name="projects_confirm_delete">Permanently delete this encrypted project snapshot?</string>
+<string name="projects_stop_first">Stop VPN capture before opening a project.</string>
+<string name="projects_busy">Project storage is busy. Try again shortly.</string>
+<string name="projects_saved">Project saved</string>
+<string name="projects_opened">Project opened; no network requests were started</string>
+<string name="projects_archived">Archived · </string>
+<string name="projects_counts">Requests: %1$d · Repeater tabs: %2$d</string>
+<string name="projects_error">Project operation failed</string>
+<string name="projects_name_error">Enter a name of 1–80 characters</string>
+<string name="projects_unreadable">Unreadable project</string>
+<string name="projects_unreadable_detail">This project cannot be authenticated or decoded. Its file is preserved. The encryption key may be unavailable or the file may be damaged. You can delete this file explicitly; other projects remain available.</string>
+</resources>

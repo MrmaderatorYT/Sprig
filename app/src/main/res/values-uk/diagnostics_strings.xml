@@ -1,0 +1,5 @@
+<resources>
+<string name="diagnostics_title">Локальна діагностика</string>
+<string name="diagnostics_explanation">Вимірюйте ресурси до 60 секунд під час захоплення або роботи інструменту. Звіт зберігається в пам’яті до явного експорту й містить лічильники ресурсів, без захопленого трафіку. Вихід з екрана завершує вимірювання. Інтервали кадрів стосуються лише цього екрана; рівень батареї під час заряджання не вимірює енергоспоживання.</string>
+<string name="diagnostics_start">Вимірювати 60 секунд</string><string name="diagnostics_stop">Завершити вимірювання</string><string name="diagnostics_export">Експортувати локальний звіт</string><string name="diagnostics_failed">Помилка вимірювання або експорту: %1$s</string><string name="diagnostics_exported">Звіт експортовано</string>
+</resources>

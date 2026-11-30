@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="workflow_tabs">Вкладки</string>
+    <string name="workflow_new_tab">Нова</string>
+    <string name="workflow_tab_actions">Дії вкладки</string>
+    <string name="workflow_history">Історія запитів</string>
+    <string name="workflow_save_revision">Зберегти редакцію</string>
+    <string name="workflow_limit">Досягнуто ліміту робочого простору Repeater</string>
+    <string name="workflow_rename">Перейменувати вкладку</string>
+    <string name="workflow_bookmark">Змінити закладку</string>
+    <string name="workflow_close_tab">Закрити вкладку</string>
+    <string name="workflow_copy_redacted">Копіювати з приховуванням даних</string>
+    <string name="workflow_name">Назва вкладки</string>
+    <string name="workflow_copy">Копіювати</string>
+    <string name="workflow_redaction_notice">Значення query, відомі заголовки з обліковими даними та тіло приховано. Секрети у шляхах або власних заголовках можуть залишитися. Перевірте текст перед поширенням; він не призначений для повторного виконання.</string>
+    <string name="workflow_import">Імпорт cURL / HAR</string>
+    <string name="workflow_import_hint">Вставте команду curl або HAR JSON; імпорт не запускає запити автоматично</string>
+    <string name="workflow_open_file">Відкрити файл</string>
+    <string name="workflow_import_failed">Не вдалося імпортувати запит</string>
+    <string name="workflow_find_response">Знайти у відповіді (з урахуванням регістру)</string>
+    <string name="workflow_search_history">Пошук URL, заголовків або захопленого тіла</string>
+</resources>

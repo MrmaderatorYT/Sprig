@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?><resources>
+<string name="projects_title">Локальні проєкти</string>
+<string name="projects_intro">Зберігайте історію HTTP і вкладки Repeater явною дією. Проєкти зашифровані ключем Android Keystore і виключені з резервування. Після видалення Sprig або втрати ключа їх неможливо відновити. Відкриття проєкту замінює поточну історію та вкладки; запити не надсилаються.</string>
+<string name="projects_quota">Ліміти: 20 проєктів, 4 МіБ на знімок, 32 МіБ на диску. Архіви також займають квоту.</string>
+<string name="projects_new">Зберегти поточну сесію як новий проєкт</string>
+<string name="projects_empty">Збережених проєктів немає</string>
+<string name="projects_name">Назва проєкту</string>
+<string name="projects_open">Відкрити проєкт</string>
+<string name="projects_overwrite">Замінити збережений знімок поточною сесією</string>
+<string name="projects_rename">Перейменувати</string>
+<string name="projects_archive">Архівувати</string>
+<string name="projects_unarchive">Повернути з архіву</string>
+<string name="projects_delete">Видалити назавжди</string>
+<string name="projects_confirm_open">Замінити поточну історію HTTP та вкладки Repeater збереженим проєктом? Незбережені зміни буде втрачено. Мережеві завдання не перезапускаються.</string>
+<string name="projects_confirm_overwrite">Замінити цей збережений знімок поточною історією HTTP та вкладками Repeater? Попередній знімок буде замінено.</string>
+<string name="projects_confirm_delete">Назавжди видалити цей зашифрований знімок проєкту?</string>
+<string name="projects_stop_first">Перед відкриттям проєкту зупиніть захоплення VPN.</string>
+<string name="projects_busy">Сховище проєктів зайняте. Повторіть спробу трохи пізніше.</string>
+<string name="projects_saved">Проєкт збережено</string>
+<string name="projects_opened">Проєкт відкрито; мережеві запити не запускалися</string>
+<string name="projects_archived">Архів · </string>
+<string name="projects_counts">Запити: %1$d · Вкладки Repeater: %2$d</string>
+<string name="projects_error">Не вдалося виконати операцію з проєктом</string>
+<string name="projects_name_error">Введіть назву від 1 до 80 символів</string>
+<string name="projects_unreadable">Недоступний проєкт</string>
+<string name="projects_unreadable_detail">Не вдалося перевірити або прочитати цей проєкт. Файл збережено. Можливо, ключ шифрування недоступний або файл пошкоджено. Ви можете явно видалити цей файл; інші проєкти залишаються доступними.</string>
+</resources>

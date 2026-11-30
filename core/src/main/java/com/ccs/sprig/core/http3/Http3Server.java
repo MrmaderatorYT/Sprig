@@ -31,11 +31,20 @@ public final class Http3Server implements Closeable {
     private static final ExecutorService REQUESTS=requestExecutor();
     private static ExecutorService requestExecutor(){ThreadPoolExecutor executor=new ThreadPoolExecutor(4,4,30,TimeUnit.SECONDS,new ArrayBlockingQueue<>(8),r->{Thread t=new Thread(r,"sprig-h3-request");t.setDaemon(true);return t;});executor.allowCoreThreadTimeOut(true);return executor;}
     private final Set<QuicConnection> connections=ConcurrentHashMap.newKeySet();
+    private final Object connectionLock=new Object();
+    private final java.util.function.LongConsumer idleListener;
+    private long generation;private boolean closed;
     public Http3Server(KeyStore credentials,Handler handler) throws IOException {
-        this(credentials,new DatagramSocket(new InetSocketAddress("127.0.0.1",0)),handler);
+        this(credentials,new DatagramSocket(new InetSocketAddress("127.0.0.1",0)),handler,null);
+    }
+    Http3Server(KeyStore credentials,Handler handler,java.util.function.LongConsumer idleListener) throws IOException {
+        this(credentials,new DatagramSocket(new InetSocketAddress("127.0.0.1",0)),handler,idleListener);
     }
     public Http3Server(KeyStore credentials,DatagramSocket socket,Handler handler) throws IOException {
-        this.socket=socket;
+        this(credentials,socket,handler,null);
+    }
+    private Http3Server(KeyStore credentials,DatagramSocket socket,Handler handler,java.util.function.LongConsumer idleListener) throws IOException {
+        this.socket=socket;this.idleListener=idleListener;
         Http3Crypto.initialize();
         try {
             Http3Crypto.requireAvailable();
@@ -55,8 +64,15 @@ public final class Http3Server implements Closeable {
                 @Override public long maxUnidirectionalStreamReceiverBufferSize(){return 64*1024;}
                 @Override public long maxBidirectionalStreamReceiverBufferSize(){return 64*1024;}
                 @Override public ApplicationProtocolConnection createConnection(String protocol,QuicConnection connection) {
-                    if(connections.size()>=2){connection.close(Http3Codec.H3_EXCESSIVE_LOAD,"Endpoint connection limit");return new ApplicationProtocolConnection(){};}
-                    connections.add(connection);connection.setConnectionListener(event->connections.remove(connection));
+                    synchronized(connectionLock){
+                        if(closed||connections.size()>=2){connection.close(Http3Codec.H3_EXCESSIVE_LOAD,"Endpoint connection limit");return new ApplicationProtocolConnection(){};}
+                        connections.add(connection);generation++;
+                    }
+                    connection.setConnectionListener(event->{
+                        long idle=-1;
+                        synchronized(connectionLock){if(connections.remove(connection)&&connections.isEmpty()&&!closed)idle=generation;}
+                        if(idle>=0&&Http3Server.this.idleListener!=null)Http3Server.this.idleListener.accept(idle);
+                    });
                     try {
                         Http3Session session=new Http3Session(connection);
                         return new ApplicationProtocolConnection(){@Override public void acceptPeerInitiatedStream(QuicStream stream){
@@ -79,5 +95,14 @@ public final class Http3Server implements Closeable {
         } catch(IOException|RuntimeException error){stream.abortReading(Http3Codec.H3_MESSAGE_ERROR);stream.resetStream(Http3Codec.H3_MESSAGE_ERROR);}
     }
     public int getPort(){return socket.getLocalPort();}
-    @Override public void close(){for(QuicConnection connection:connections)connection.close();connector.close();socket.close();connections.clear();}
+    /** Atomic idle claim: stale close callbacks cannot close a subsequently accepted connection. */
+    boolean closeIfIdle(long expectedGeneration){
+        synchronized(connectionLock){if(closed||generation!=expectedGeneration||!connections.isEmpty())return false;closed=true;}
+        connector.close();socket.close();return true;
+    }
+    @Override public void close(){
+        java.util.List<QuicConnection> owned;
+        synchronized(connectionLock){if(closed)return;closed=true;owned=new java.util.ArrayList<>(connections);connections.clear();}
+        for(QuicConnection connection:owned)connection.close();connector.close();socket.close();
+    }
 }

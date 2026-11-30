@@ -196,10 +196,24 @@ public final class ScannerActivity extends AppCompatActivity {
         else{summary.setText(getString(R.string.scanner_summary));summary.setOnClickListener(null);}
     }
     private void showFinding(Finding finding) {
-        String details=finding.severity+" · "+finding.confidence+"\n\n"+finding.detail+"\n\nURL\n"+finding.url+
+        String details=getString(R.string.scanner_review_explanation)+"\n\n"+finding.severity+" · "+finding.confidence+" · "+reviewLabel(finding.review)+"\n\n"+finding.detail+"\n\nURL\n"+finding.url+
                 (finding.parameter.isEmpty()?"":UiText.get(R.string.ui_n_nparameter_n_c0188)+finding.parameter)+UiText.get(R.string.ui_n_nevidence_n_da885)+finding.evidence+
-                UiText.get(R.string.ui_n_nexchange_references_n_4b319)+finding.evidenceExchangeIds;
-        showText(finding.title,details);
+                UiText.get(R.string.ui_n_nexchange_references_n_4b319)+finding.evidenceExchangeIds+"\n\n"+finding.cwe+"\n"+finding.remediation;
+        TextView text=text(details,13,TEXT);text.setTextIsSelectable(true);text.setLineSpacing(dp(3),1);text.setPadding(dp(24),dp(4),dp(24),dp(16));
+        ScrollView scroll=new ScrollView(this);scroll.addView(text);
+        MaterialAlertDialogBuilder dialog=new MaterialAlertDialogBuilder(this).setTitle(finding.title).setView(scroll).setPositiveButton(getString(R.string.common_close),null);
+        if(!session.running)dialog.setNeutralButton(R.string.scanner_review_action,(ignored,which)->reviewFinding(finding));
+        dialog.show();
+    }
+    private String reviewLabel(Finding.Review review){
+        switch(review){case CONFIRMED:return getString(R.string.scanner_review_confirmed);case FALSE_POSITIVE:return getString(R.string.scanner_review_false_positive);case ACCEPTED_RISK:return getString(R.string.scanner_review_accepted);default:return getString(R.string.scanner_review_unreviewed);}
+    }
+    private void reviewFinding(Finding finding){
+        Finding.Review[] states=Finding.Review.values();String[] labels=new String[states.length];for(int i=0;i<states.length;i++)labels[i]=reviewLabel(states[i]);
+        new MaterialAlertDialogBuilder(this).setTitle(R.string.scanner_review_action).setSingleChoiceItems(labels,finding.review.ordinal(),(dialog,which)->{
+            if(!session.running&&session.report!=null)try{session.report=session.report.withReview(finding.id,states[which]);render();}catch(IllegalArgumentException ignored){}
+            dialog.dismiss();
+        }).setNegativeButton(R.string.common_cancel,null).show();
     }
     private void showText(String title,String content) {
         TextView text=text(content,13,TEXT);text.setTextIsSelectable(true);text.setLineSpacing(dp(3),1);text.setPadding(dp(24),dp(4),dp(24),dp(16));
@@ -232,7 +246,7 @@ public final class ScannerActivity extends AppCompatActivity {
         FindingsAdapter(){super(new DiffUtil.ItemCallback<Finding>(){
             @Override public boolean areItemsTheSame(@NonNull Finding a,@NonNull Finding b){return a.id==b.id;}
             @Override public boolean areContentsTheSame(@NonNull Finding a,@NonNull Finding b){
-                return a.id==b.id&&a.baselineExchangeId==b.baselineExchangeId&&a.probeExchangeId==b.probeExchangeId
+                return a.id==b.id&&a.review.equals(b.review)&&a.baselineExchangeId==b.baselineExchangeId&&a.probeExchangeId==b.probeExchangeId
                         &&a.checkId.equals(b.checkId)&&a.severity.equals(b.severity)&&a.confidence.equals(b.confidence)
                         &&a.title.equals(b.title)&&a.detail.equals(b.detail)&&a.url.equals(b.url)
                         &&a.parameter.equals(b.parameter)&&a.evidence.equals(b.evidence)&&a.evidenceExchangeIds.equals(b.evidenceExchangeIds);
@@ -247,7 +261,7 @@ public final class ScannerActivity extends AppCompatActivity {
             return new FindingHolder(card,category,title,url);
         }
         @Override public void onBindViewHolder(@NonNull FindingHolder holder,int position){
-            Finding finding=getItem(position);holder.category.setText(getString(R.string.raw_pair,finding.severity,finding.confidence).toUpperCase(Locale.getDefault()));
+            Finding finding=getItem(position);holder.category.setText(getString(R.string.scanner_finding_summary,finding.severity,finding.confidence,reviewLabel(finding.review)).toUpperCase(Locale.getDefault()));
             holder.category.setTextColor("High".equals(finding.severity)?0xffffb4ab:"Medium".equals(finding.severity)?AMBER:MUTED);holder.title.setText(finding.title);holder.url.setText(finding.url);holder.itemView.setOnClickListener(v->showFinding(finding));
         }
     }

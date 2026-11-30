@@ -19,7 +19,7 @@ public final class IntruderConfig {
     public final List<String> grepMatches;
     public final long requestBudget,intervalMillis,timeoutMillis,memoryBytes;
     public final int concurrency,retries,resultLimit,evidenceBytes;
-    public final boolean preserveHost;
+    public final boolean preserveHost,respectRetryAfter;
     final Pattern extractPattern;
     private IntruderConfig(Builder b) {
         url=b.url;markedTemplate=b.template.clone();type=b.type;protocol=b.protocol;
@@ -27,7 +27,7 @@ public final class IntruderConfig {
         Map<Integer,List<PayloadProcessor>> perSet=new HashMap<>();for(Map.Entry<Integer,List<PayloadProcessor>> entry:b.perSet.entrySet())perSet.put(entry.getKey(),Collections.unmodifiableList(new ArrayList<>(entry.getValue())));setProcessors=Collections.unmodifiableMap(perSet);
         requestBudget=b.budget;concurrency=b.concurrency;intervalMillis=b.interval;timeoutMillis=b.timeout;retries=b.retries;
         resultLimit=b.resultLimit;memoryBytes=b.memory;evidenceBytes=b.evidence;grepExtract=b.extract==null?"":b.extract;
-        preserveHost=b.preserveHost;
+        preserveHost=b.preserveHost;respectRetryAfter=b.respectRetryAfter;
         grepMatches=Collections.unmodifiableList(new ArrayList<>(b.matches));
         URI target;
         try{target=URI.create(url);}catch(RuntimeException e){throw new IllegalArgumentException("Invalid target URL",e);}
@@ -50,7 +50,7 @@ public final class IntruderConfig {
         private List<PayloadSource> sets=new ArrayList<>();private List<PayloadProcessor> processors=new ArrayList<>();private List<String> matches=new ArrayList<>();
         private final Map<Integer,List<PayloadProcessor>> perSet=new HashMap<>();
         private long budget=1000,interval=200,timeout=30000,memory=16L*1024*1024;private int concurrency=2,retries,resultLimit=10000,evidence=4096;
-        private boolean preserveHost;
+        private boolean preserveHost,respectRetryAfter;
         public Builder(String url,byte[] markedTemplate){if(url==null||markedTemplate==null)throw new IllegalArgumentException("Target and template are required");this.url=url;template=markedTemplate.clone();}
         public Builder type(AttackType value){type=value;return this;}public Builder protocol(String value){protocol=value;return this;}
         public Builder payloadSets(List<PayloadSource> value){sets=new ArrayList<>(value);return this;}public Builder processors(List<PayloadProcessor> value){processors=new ArrayList<>(value);return this;}
@@ -59,6 +59,7 @@ public final class IntruderConfig {
         public Builder intervalMillis(long value){interval=value;return this;}public Builder timeoutMillis(long value){timeout=value;return this;}public Builder retries(int value){retries=value;return this;}
         public Builder grepMatches(List<String> value){matches=new ArrayList<>(value);return this;}public Builder grepExtract(String value){extract=value;return this;}
         public Builder resultLimit(int value){resultLimit=value;return this;}public Builder memoryBytes(long value){memory=value;return this;}public Builder evidenceBytes(int value){evidence=value;return this;}
+        public Builder respectRetryAfter(boolean value){respectRetryAfter=value;return this;}
         public Builder preserveHost(boolean value){preserveHost=value;return this;}
         public IntruderConfig build(){return new IntruderConfig(this);}
     }

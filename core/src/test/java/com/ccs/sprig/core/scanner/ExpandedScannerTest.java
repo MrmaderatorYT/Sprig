@@ -39,7 +39,7 @@ public class ExpandedScannerTest {
             String q=value(url,"q"),headers="Content-Type: text/plain\r\n";int start=q.indexOf("\r\nX-Sprig-Probe: ");if(start>=0)headers+="X-Sprig-Probe: "+q.substring(start+17)+"\r\n";
             return response(ids.incrementAndGet(),url,headers,q);
         });
-        ScanReport report=engine.run(config("https://fixture.test/?q=base","crlf"),null);Finding f=find(report,"response-header-injection");assertNotNull(f);assertEquals(3,f.evidenceExchangeIds.size());
+        ScanReport report=engine.run(config("https://fixture.test/?q=base","crlf"),null);Finding f=find(report,"response-header-injection");assertNotNull(f);assertEquals(4,f.evidenceExchangeIds.size());
         ScanEngine reflectedBody=new ScanEngine((url,raw)->response(1,url,"Content-Type: text/plain\r\n",value(url,"q")));
         assertNull(find(reflectedBody.run(config("https://fixture.test/?q=base","crlf"),null),"response-header-injection"));
     }

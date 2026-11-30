@@ -59,6 +59,26 @@ public final class SessionStore {
     public synchronized long droppedRecords(){return dropped;}
     public synchronized int size(){return entries.size();}
     public void clear(){synchronized(this){for(Stored value:entries.values())value.reservation.close();entries.clear();bytes=0;}changed();}
+    /** Explicit project restore, all-or-nothing under the shared budget. Never starts network work.
+     * Incoming snapshots are newest-first. Fresh IDs prevent collisions with future captures. */
+    public void replaceSnapshot(List<Exchange> newestFirst) {
+        if(newestFirst==null||newestFirst.size()>maxEntries)throw new IllegalArgumentException("Project history exceeds entry limit");
+        List<Exchange> prepared=new ArrayList<>(newestFirst.size());long total=0;
+        for(int i=newestFirst.size()-1;i>=0;i--){
+            Exchange source=newestFirst.get(i);if(source==null)throw new IllegalArgumentException("Null project exchange");
+            Exchange e=source.copy();long size=e.capturedBytes();
+            if(size<0||size>maxBytes-total)throw new IllegalArgumentException("Project history exceeds memory limit");
+            total+=size;e.requestBody=e.requestBody==null?new byte[0]:e.requestBody.clone();e.responseBody=e.responseBody==null?new byte[0]:e.responseBody.clone();prepared.add(e);
+        }
+        synchronized(this){synchronized(budget){
+            long oldReservation=bytes+320L*entries.size(),newReservation=total+320L*prepared.size();
+            MemoryBudget.Snapshot snapshot=budget.snapshot();
+            if(newReservation>snapshot.limitBytes-(snapshot.usedBytes-oldReservation))throw new IllegalStateException("Not enough shared memory to open project; stop other tools first");
+            if(ids.get()>Long.MAX_VALUE-prepared.size())throw new IllegalStateException("History ID limit reached");
+            for(Stored value:entries.values())value.reservation.close();entries.clear();bytes=0;
+            for(Exchange e:prepared){e.id=nextId();long size=e.capturedBytes();MemoryBudget.Reservation reservation=budget.tryReserve(MemoryBudget.Category.HISTORY,size+320);entries.put(e.id,new Stored(e,size,reservation));bytes+=size;}
+        }}changed();
+    }
     public void addListener(Runnable listener){listeners.addIfAbsent(listener);}
     public void removeListener(Runnable listener){listeners.remove(listener);}
     private void changed(){for(Runnable listener:listeners)try{listener.run();}catch(RuntimeException ignored){}}

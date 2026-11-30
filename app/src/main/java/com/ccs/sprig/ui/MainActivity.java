@@ -100,10 +100,20 @@ public final class MainActivity extends AppCompatActivity {
     private static final int AMBER = Color.rgb(238, 207, 151);
     private static final int TRAFFIC = 101, INTERCEPT = 102, REPEATER = 103, TOOLS = 104, SETTINGS_TAB = 105;
     private static final int VPN_PERMISSION = 701, EXPORT_HAR = 702, EXPORT_CA = 703, NOTIFICATIONS = 704;
+    private static final int IMPORT_REQUEST = 705;
+    private static final RepeaterWorkspace REPEATER_WORKSPACE=RepeaterWorkspace.INSTANCE;
+    private static volatile boolean projectDraftsRestored;
+    private long repeaterTabId;
+    private int responseSearchGeneration;
+    private Runnable responseSearchTask;
     private static final int EDIT_LIMIT = 1024 * 1024;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService work = UiWorkQueue.create("sprig-ui-work",4);
+    private final ExecutorService historyWork = UiWorkQueue.create("sprig-history",1);
+    private int historyGeneration;
+    private boolean historySearchBusy,historySearchDirty;
+    private Runnable historySearchTask;
     private final ExecutorService payloadWork = UiWorkQueue.create("sprig-payload-work",1);
     private final AtomicBoolean refreshScheduled = new AtomicBoolean();
     private final Runnable storeListener = () -> {
@@ -121,6 +131,7 @@ public final class MainActivity extends AppCompatActivity {
     private int page = TRAFFIC;
     private boolean resumed;
     private TextView captureTitle, captureSubtitle, requestCount, transferCount, trafficCount;
+    private TextView proxySummary, proxyExplanation;
     private MaterialButton captureButton;
     private TrafficAdapter trafficAdapter;
     private View trafficEmpty;
@@ -160,7 +171,8 @@ public final class MainActivity extends AppCompatActivity {
         ReplayHandoff handoff=REPLAY_HANDOFF.getAndSet(null);if(handoff==null)return false;
         urlEditor=requestEditor=null;protocolEditor=null;
         repeaterUrl=handoff.url;repeaterRaw=new String(handoff.raw,StandardCharsets.ISO_8859_1);
-        repeaterProtocol=handoff.protocol==null?"AUTO":handoff.protocol;page=REPEATER;return true;
+        repeaterProtocol=handoff.protocol==null?"AUTO":handoff.protocol;
+        try{REPEATER_WORKSPACE.add("Request",repeaterUrl,repeaterRaw,repeaterProtocol);repeaterTabId=REPEATER_WORKSPACE.current().id;}catch(IllegalArgumentException e){toast(getString(R.string.workflow_limit));return false;}page=REPEATER;return true;
     }
 
     private SprigApp app() { return SprigApp.get(); }
@@ -185,6 +197,7 @@ public final class MainActivity extends AppCompatActivity {
             comparerLeft = DRAFT.left; comparerRight = DRAFT.right; decoderMode = DRAFT.decoderMode;
             repeaterProtocol = DRAFT.protocol == null ? "AUTO" : DRAFT.protocol;
         }
+        if(REPEATER_WORKSPACE.current()!=null)loadRepeaterTab();
         consumeReplayHandoff(getIntent());
         LinearLayout root = column(); root.setBackgroundColor(BACKGROUND); root.setFocusableInTouchMode(true);
         root.addView(buildHeader(), new LinearLayout.LayoutParams(-1, dp(76)));
@@ -230,6 +243,12 @@ public final class MainActivity extends AppCompatActivity {
 
     @Override protected void onStart() {
         super.onStart(); resumed = true;
+        if(projectDraftsRestored){
+            projectDraftsRestored=false;urlEditor=requestEditor=null;protocolEditor=null;
+            // An empty project must not resurrect credentials from the previous Activity draft.
+            repeaterUrl="https://example.com/";repeaterRaw="GET / HTTP/1.1\r\nHost: example.com\r\nAccept: */*\r\nConnection: close\r\n\r\n";repeaterProtocol="AUTO";repeaterTabId=0;
+            loadRepeaterTab();showPage(page);
+        }
         app().getStore().addListener(storeListener);
         app().getInterceptor().addListener(interceptListener);
         main.post(statusTicker);
@@ -244,7 +263,12 @@ public final class MainActivity extends AppCompatActivity {
         super.onStop();
     }
 
-    @Override protected void onDestroy() { if (payloadRunner != null) payloadRunner.cancel(); main.removeCallbacksAndMessages(null); work.shutdownNow(); payloadWork.shutdownNow(); super.onDestroy(); }
+    @Override protected void onResume() {
+        super.onResume();
+        if (page == SETTINGS_TAB && proxySummary != null) refreshSystemProxy();
+    }
+
+    @Override protected void onDestroy() { if (payloadRunner != null) payloadRunner.cancel(); main.removeCallbacksAndMessages(null); work.shutdownNow(); historyWork.shutdownNow();payloadWork.shutdownNow(); super.onDestroy(); }
 
     @Override protected void onSaveInstanceState(@NonNull Bundle out) {
         retainDraft();
@@ -265,8 +289,9 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void showPage(int next) {
-        captureRepeater(); page = next;
+        if(!captureRepeater())return; page = next;
         captureTitle = captureSubtitle = requestCount = transferCount = trafficCount = null;
+        proxySummary = proxyExplanation = null;
         trafficAdapter = null; trafficEmpty = null; captureButton = null; pendingContainer = null; interceptCount = null;
         urlEditor = requestEditor = null; protocolEditor = null; replayResponse = replayMeta = null; replayButton = null;
         content.removeAllViews();
@@ -292,6 +317,14 @@ public final class MainActivity extends AppCompatActivity {
         top.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
         TextView shield = text("", 24, PRIMARY); shield.setCompoundDrawablesWithIntrinsicBounds(icon(GlyphDrawable.Kind.SHIELD, PRIMARY), null, null, null); top.addView(shield);
         box.addView(top);
+        Set<String> selected = new HashSet<>(app().getPreferences().getStringSet("selected_apps", Collections.emptySet()));
+        selected.remove(getPackageName());
+        String apps = selected.isEmpty() ? getString(R.string.ui_all_apps_except_sprig_itself_0f56e)
+                : getString(R.string.selected_apps_count, selected.size());
+        TextView captureApps = text(getString(R.string.capture_apps_summary, apps), 12, PRIMARY);
+        addMargin(box, captureApps, 10);
+        TextView selectionHint = text(getString(R.string.capture_apps_hint), 11, Color.rgb(171, 203, 179));
+        selectionHint.setLineSpacing(dp(2), 1); addMargin(box, selectionHint, 4);
         captureButton = button(getString(R.string.capture_start), GlyphDrawable.Kind.PLAY, true); captureButton.setOnClickListener(v -> toggleCapture());
         addMargin(box, captureButton, 12); capture.addView(box); body.addView(capture);
 
@@ -308,10 +341,10 @@ public final class MainActivity extends AppCompatActivity {
         MaterialButton export = iconButton(GlyphDrawable.Kind.EXPORT, UiText.get(R.string.ui_export_har_f7172)); export.setOnClickListener(v -> exportHar()); title.addView(export, new LinearLayout.LayoutParams(dp(42), dp(42)));
         MaterialButton clear = iconButton(GlyphDrawable.Kind.TRASH, UiText.get(R.string.ui_clear_history_53b51)); clear.setOnClickListener(v -> confirmClear()); title.addView(clear, new LinearLayout.LayoutParams(dp(42), dp(42)));
         body.addView(title);
-        TextInputLayout search = field(UiText.get(R.string.ui_search_host_path_method_status_f0b71), false, 1);
-        search.setHintEnabled(false); search.getEditText().setHint(UiText.get(R.string.ui_search_host_path_method_status_f0b71)); search.getEditText().setTextSize(13);
+        TextInputLayout search = field(getString(R.string.workflow_search_history), false, 1);
+        search.setHintEnabled(false); search.getEditText().setHint(getString(R.string.workflow_search_history)); search.getEditText().setTextSize(13);
         search.setStartIconDrawable(icon(GlyphDrawable.Kind.SEARCH, MUTED)); search.setStartIconTintList(ColorStateList.valueOf(MUTED));
-        search.getEditText().setText(query); watch(search.getEditText(), value -> { query = value; refreshTraffic(); });
+        search.getEditText().setFilters(new InputFilter[]{new InputFilter.LengthFilter(200)});search.getEditText().setText(query); watch(search.getEditText(), value -> { query = value; refreshTraffic(); });
         body.addView(search, new LinearLayout.LayoutParams(-1, dp(53)));
 
         HorizontalScrollView filters = new HorizontalScrollView(this); filters.setHorizontalScrollBarEnabled(false);
@@ -334,21 +367,18 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void refreshTraffic() {
-        if (isDestroyed()) return;
-        if (trafficAdapter == null && requestCount == null) return;
-        List<Exchange> all = app().getStore().snapshot();
-        if (requestCount != null) requestCount.setText(java.text.NumberFormat.getIntegerInstance().format(all.size()));
-        if (trafficAdapter == null) return;
-        String needle = query.trim().toLowerCase(Locale.ROOT);
-        List<Exchange> filtered = new ArrayList<>();
-        for (Exchange e : all) {
-            if (trafficFilter.equals("HTTPS") && !e.tls) continue;
-            if (trafficFilter.equals("Errors") && !hasError(e)) continue;
-            String search = safe(e.method) + " " + safe(e.url) + " " + e.status + " " + safe(e.error);
-            if (needle.isEmpty() || search.toLowerCase(Locale.ROOT).contains(needle)) filtered.add(e);
-        }
-        trafficAdapter.submit(filtered);
-        trafficCount.setText(java.text.NumberFormat.getIntegerInstance().format(filtered.size())); trafficEmpty.setVisibility(filtered.isEmpty() ? View.VISIBLE : View.GONE);
+        if(isDestroyed()||trafficAdapter==null&&requestCount==null)return;
+        historyGeneration++;historySearchDirty=true;if(historySearchTask!=null)return;
+        historySearchTask=()->{
+            historySearchTask=null;
+            if(historySearchBusy||trafficAdapter==null)return;
+            historySearchBusy=true;historySearchDirty=false;int generation=historyGeneration;String needle=query,filter=trafficFilter;TrafficAdapter adapter=trafficAdapter;List<Exchange> before=adapter.items;
+            if(!UiWorkQueue.submit(historyWork,()->{
+                List<Exchange> all=app().getStore().snapshot();List<Exchange> filtered=HistorySearch.filter(all,needle,filter);
+                androidx.recyclerview.widget.DiffUtil.DiffResult diff=androidx.recyclerview.widget.DiffUtil.calculateDiff(new HistoryDiff(before,filtered),false);
+                onMain(()->{historySearchBusy=false;if(generation==historyGeneration&&trafficAdapter==adapter){adapter.submit(filtered,diff);if(requestCount!=null)requestCount.setText(java.text.NumberFormat.getIntegerInstance().format(all.size()));if(trafficCount!=null)trafficCount.setText(java.text.NumberFormat.getIntegerInstance().format(filtered.size()));if(trafficEmpty!=null)trafficEmpty.setVisibility(filtered.isEmpty()?View.VISIBLE:View.GONE);}if(historySearchDirty)refreshTraffic();});
+            },()->{historySearchBusy=false;historySearchDirty=true;}))return;
+        };main.postDelayed(historySearchTask,160);
     }
 
     private void refreshCaptureState() {
@@ -447,7 +477,12 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private View buildRepeater() {
+        loadRepeaterTab();
         LinearLayout body = scrollColumn(); addPageTitle(body, getString(R.string.nav_repeater), UiText.get(R.string.ui_make_one_change_see_what_happens_7d50d));
+        LinearLayout tabs=row();MaterialButton choose=textButton(getString(R.string.workflow_tabs)+" · "+REPEATER_WORKSPACE.tabs().size());choose.setOnClickListener(v->showRepeaterTabs());tabs.addView(choose);
+        MaterialButton add=textButton(getString(R.string.workflow_new_tab));add.setOnClickListener(v->{try{addRepeaterTab("https://example.com/","GET / HTTP/1.1\r\nHost: example.com\r\n\r\n","AUTO");}catch(IllegalArgumentException e){showError(getString(R.string.workflow_limit),e);}});tabs.addView(add);
+        MaterialButton actions=textButton(getString(R.string.workflow_tab_actions));actions.setOnClickListener(v->showRepeaterActions());tabs.addView(actions);body.addView(tabs);
+        LinearLayout tools=row();MaterialButton history=textButton(getString(R.string.workflow_history));history.setOnClickListener(v->showRepeaterHistory());tools.addView(history);MaterialButton importer=textButton(getString(R.string.workflow_import));importer.setOnClickListener(v->showImportDialog());tools.addView(importer);body.addView(tools);
         TextInputLayout url = field(UiText.get(R.string.ui_target_url_b7d8a), false, 1); urlEditor = (TextInputEditText)url.getEditText(); urlEditor.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI); urlEditor.setText(repeaterUrl); body.addView(url);
         LinearLayout protocolRow=row();protocolRow.setGravity(Gravity.CENTER_VERTICAL);protocolRow.addView(label(UiText.get(R.string.ui_protocol_5cdd2),MUTED),new LinearLayout.LayoutParams(0,-2,1));
         protocolEditor=new Spinner(this);String[] protocols={"AUTO","HTTP/1.1","HTTP/2","HTTP/3"};protocolEditor.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,protocols));
@@ -461,14 +496,70 @@ public final class MainActivity extends AppCompatActivity {
         intruder.setOnClickListener(v->{try{captureRepeater();IntruderActivity.prepareDraft(repeaterUrl,canonicalRaw(repeaterRaw),repeaterProtocol);startActivity(new Intent(this,IntruderActivity.class));}catch(IllegalArgumentException error){showError(UiText.get(R.string.ui_cannot_open_intruder_draft_15f60),error);}});addMargin(body,intruder,6);
         LinearLayout responseLabel = row(); responseLabel.setGravity(Gravity.CENTER_VERTICAL); replayMeta = label(lastReplayMeta, MUTED); replayMeta.setMaxLines(2); responseLabel.addView(replayMeta, new LinearLayout.LayoutParams(0, -2, 1));
         MaterialButton copy = iconButton(GlyphDrawable.Kind.COPY, UiText.get(R.string.ui_copy_response_fab0f)); copy.setOnClickListener(v -> copy(UiText.get(R.string.ui_http_response_8c986), lastReplayResponse)); responseLabel.addView(copy, new LinearLayout.LayoutParams(dp(44), dp(44))); addMargin(body, responseLabel, 18);
+        TextInputLayout responseSearch=field(getString(R.string.workflow_find_response),false,1);responseSearch.getEditText().setFilters(new InputFilter[]{new InputFilter.LengthFilter(200)});body.addView(responseSearch);watch(responseSearch.getEditText(),this::searchRepeaterResponse);
         replayResponse = code(lastReplayResponse); MaterialCardView response = card(SURFACE, 18); response.addView(replayResponse); body.addView(response);
         return asScroll(body);
     }
 
-    private void captureRepeater() {
+    private boolean captureRepeater() {
         if (protocolEditor != null) repeaterProtocol=protocolEditor.getSelectedItem().toString();
         if (urlEditor != null) repeaterUrl = urlEditor.getText().toString();
         if (requestEditor != null) repeaterRaw = requestEditor.getText().toString();
+        if(repeaterTabId!=0)try{REPEATER_WORKSPACE.update(repeaterTabId,repeaterUrl,repeaterRaw,repeaterProtocol);}catch(IllegalArgumentException e){toast(getString(R.string.workflow_limit));return false;}
+        return true;
+    }
+
+    private void searchRepeaterResponse(String needle) {
+        int generation=++responseSearchGeneration;long tabId=repeaterTabId;String response=lastReplayResponse;
+        if(responseSearchTask!=null)main.removeCallbacks(responseSearchTask);
+        responseSearchTask=()->submitWork(()->{List<Integer> positions=new ArrayList<>();if(!needle.isEmpty())for(int index=0;positions.size()<1000&&(index=response.indexOf(needle,index))>=0;index+=needle.length())positions.add(index);onMain(()->{if(generation!=responseSearchGeneration||tabId!=repeaterTabId||replayResponse==null||!lastReplayResponse.equals(response))return;android.text.SpannableString styled=new android.text.SpannableString(response);for(int index:positions)styled.setSpan(new android.text.style.BackgroundColorSpan(AMBER),index,index+needle.length(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);replayResponse.setText(styled);});});main.postDelayed(responseSearchTask,180);
+    }
+    private void loadRepeaterTab() {
+        RepeaterWorkspace.Tab tab=REPEATER_WORKSPACE.current();
+        if(tab==null){REPEATER_WORKSPACE.add("Request",repeaterUrl,repeaterRaw,repeaterProtocol);tab=REPEATER_WORKSPACE.current();}
+        repeaterTabId=tab.id;repeaterUrl=tab.url;repeaterRaw=tab.raw;repeaterProtocol=tab.protocol;
+        lastReplayResponse=tab.response.isEmpty()?getString(R.string.ui_send_a_request_to_inspect_the_response_here_f2e06):tab.response;
+        lastReplayMeta=tab.meta.isEmpty()?getString(R.string.ui_response_c4c92):tab.meta;
+    }
+    private void reloadRepeater() { urlEditor=requestEditor=null;protocolEditor=null;loadRepeaterTab();showPage(REPEATER); }
+    private void addRepeaterTab(String url,String raw,String protocol) {
+        if(!captureRepeater())return;REPEATER_WORKSPACE.add("Request",url,raw,protocol);reloadRepeater();
+    }
+    private void showRepeaterTabs() {
+        if(!captureRepeater())return;List<RepeaterWorkspace.Tab> tabs=REPEATER_WORKSPACE.tabs();String[] names=new String[tabs.size()];
+        for(int i=0;i<names.length;i++){RepeaterWorkspace.Tab t=tabs.get(i);names[i]=(t.bookmarked?"★ ":"")+t.name+" · "+t.url.substring(0,Math.min(t.url.length(),90));}
+        new MaterialAlertDialogBuilder(this).setTitle(R.string.workflow_tabs).setItems(names,(d,index)->{REPEATER_WORKSPACE.select(tabs.get(index).id);reloadRepeater();}).setNegativeButton(R.string.common_cancel,null).show();
+    }
+    private void showRepeaterHistory() {
+        if(!captureRepeater())return;RepeaterWorkspace.Tab tab=REPEATER_WORKSPACE.current();if(tab==null)return;
+        String[] names=new String[tab.revisions.size()];for(int i=0;i<names.length;i++)names[i]=(i+1)+" · "+tab.revisions.get(i).url;
+        new MaterialAlertDialogBuilder(this).setTitle(R.string.workflow_history).setItems(names,(d,index)->{RepeaterWorkspace.Revision r=tab.revisions.get(index);REPEATER_WORKSPACE.update(tab.id,r.url,r.raw,r.protocol);reloadRepeater();}).setPositiveButton(R.string.workflow_save_revision,(d,w)->{try{REPEATER_WORKSPACE.checkpoint(tab.id);}catch(IllegalArgumentException e){showError(getString(R.string.workflow_limit),e);}}).setNegativeButton(R.string.common_cancel,null).show();
+    }
+    private void showRepeaterActions() {
+        if(!captureRepeater())return;RepeaterWorkspace.Tab tab=REPEATER_WORKSPACE.current();
+        new MaterialAlertDialogBuilder(this).setTitle(R.string.workflow_tab_actions).setItems(new String[]{getString(R.string.workflow_rename),getString(R.string.workflow_bookmark),getString(R.string.workflow_close_tab),getString(R.string.workflow_copy_redacted)},(d,index)->{
+            if(index==0){TextInputLayout name=field(getString(R.string.workflow_name),false,1);name.getEditText().setFilters(new InputFilter[]{new InputFilter.LengthFilter(80)});name.getEditText().setText(tab.name);new MaterialAlertDialogBuilder(this).setTitle(R.string.workflow_rename).setView(name).setPositiveButton(R.string.common_save,(a,b)->{REPEATER_WORKSPACE.rename(tab.id,name.getEditText().getText().toString());reloadRepeater();}).setNegativeButton(R.string.common_cancel,null).show();}
+            else if(index==1){REPEATER_WORKSPACE.bookmark(tab.id);reloadRepeater();}
+            else if(index==2){REPEATER_WORKSPACE.close(tab.id);repeaterUrl="https://example.com/";repeaterRaw="GET / HTTP/1.1\r\nHost: example.com\r\n\r\n";repeaterProtocol="AUTO";reloadRepeater();}
+            else{String raw=repeaterRaw;submitWork(()->{try{String redacted=com.ccs.sprig.core.importer.RequestRedactor.redact(raw);onMain(()->new MaterialAlertDialogBuilder(this).setTitle(R.string.workflow_copy_redacted).setMessage(R.string.workflow_redaction_notice).setPositiveButton(R.string.workflow_copy,(a,b)->copy("HTTP request",redacted)).setNegativeButton(R.string.common_cancel,null).show());}catch(Exception e){onMain(()->showError(getString(R.string.workflow_limit),e));}});}
+        }).show();
+    }
+    private void showImportDialog() {
+        LinearLayout box=column();box.setPadding(dp(16),0,dp(16),0);TextInputLayout source=field(getString(R.string.workflow_import_hint),true,8);box.addView(source);
+        new MaterialAlertDialogBuilder(this).setTitle(R.string.workflow_import).setView(box).setNeutralButton(R.string.workflow_open_file,(d,w)->{try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),IMPORT_REQUEST);}catch(Exception e){showError(getString(R.string.workflow_import_failed),e);}}).setPositiveButton(R.string.workflow_import,(d,w)->parseImportedRequest(source.getEditText().getText().toString())).setNegativeButton(R.string.common_cancel,null).show();
+    }
+    private void parseImportedRequest(String source) {
+        captureRepeater();submitWork(()->{try{List<com.ccs.sprig.core.importer.RequestImporter.Request> requests=com.ccs.sprig.core.importer.RequestImporter.parse(source);onMain(()->{try{REPEATER_WORKSPACE.addImported(requests);reloadRepeater();}catch(Exception e){showError(getString(R.string.workflow_import_failed),e);}});}catch(Exception e){onMain(()->showError(getString(R.string.workflow_import_failed),e));}});
+    }
+    private void importRequestDocument(Uri uri) {
+        submitWork(()->{try(java.io.InputStream in=getContentResolver().openInputStream(uri)){if(in==null)throw new java.io.IOException("No document");java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();byte[] buffer=new byte[8192];int n;while((n=in.read(buffer))!=-1){if(out.size()+n>com.ccs.sprig.core.importer.RequestImporter.MAX_INPUT)throw new java.io.IOException("Import exceeds 2 MiB");out.write(buffer,0,n);}String source=out.toString(StandardCharsets.UTF_8.name());onMain(()->parseImportedRequest(source));}catch(Exception e){onMain(()->showError(getString(R.string.workflow_import_failed),e));}});
+    }
+    public static List<com.ccs.sprig.projects.ProjectSnapshot.Draft> snapshotProjectDrafts() {
+        List<com.ccs.sprig.projects.ProjectSnapshot.Draft> result=new ArrayList<>();for(RepeaterWorkspace.Tab t:REPEATER_WORKSPACE.tabs())result.add(new com.ccs.sprig.projects.ProjectSnapshot.Draft((t.bookmarked?"★ ":"")+t.name,t.url,t.raw,t.protocol));return result;
+    }
+    public static void restoreProjectDrafts(List<com.ccs.sprig.projects.ProjectSnapshot.Draft> drafts) {
+        RepeaterWorkspace checked=new RepeaterWorkspace();for(com.ccs.sprig.projects.ProjectSnapshot.Draft d:drafts)checked.add(d.name,d.url,d.raw,d.protocol);
+        REPEATER_WORKSPACE.clear();for(com.ccs.sprig.projects.ProjectSnapshot.Draft d:drafts)REPEATER_WORKSPACE.add(d.name,d.url,d.raw,d.protocol);projectDraftsRestored=true;
     }
 
     private void retainDraft() {
@@ -490,21 +581,23 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void sendReplay() {
-        captureRepeater(); if (replayBusy) return;
+        if(!captureRepeater()||replayBusy)return;
         String url = repeaterUrl.trim();
         if (!(url.startsWith("http://") || url.startsWith("https://"))) { toast(UiText.get(R.string.ui_use_an_http_or_https_target_url_f25e5)); return; }
         if (repeaterRaw.trim().isEmpty()) { toast(UiText.get(R.string.ui_enter_a_raw_http_request_f7b64)); return; }
         replayBusy = true; replayButton.setEnabled(false); replayButton.setText(getString(R.string.sending));
         final byte[] raw = canonicalRaw(repeaterRaw);
         final String selectedProtocol = repeaterProtocol;
+        final long requestTabId=repeaterTabId;
+        try{REPEATER_WORKSPACE.checkpoint(requestTabId);}catch(IllegalArgumentException e){finishReplay();showError(getString(R.string.workflow_limit),e);return;}
         if(!submitWork(() -> {
             try {
                 Exchange exchange = app().getProxy().replay(url, raw, selectedProtocol);
                 String response = rawResponse(exchange); String metadata = exchange.protocol + "  ·  " + exchange.status + "  ·  " + exchange.durationMillis + " ms  ·  " + bytes(exchange.responseBody == null ? 0 : exchange.responseBody.length);
                 if (exchange.error != null && !exchange.error.isEmpty()) response += "\n\n" + exchange.error;
                 final String result = response;
-                onMain(() -> { lastReplayResponse = result; lastReplayMeta = metadata; if (replayResponse != null) replayResponse.setText(result); if (replayMeta != null) replayMeta.setText(metadata); finishReplay(); });
-            } catch (Exception e) { onMain(() -> { lastReplayResponse = message(e); lastReplayMeta = UiText.get(R.string.ui_request_failed_8bd1e); if (replayResponse != null) replayResponse.setText(lastReplayResponse); if (replayMeta != null) replayMeta.setText(lastReplayMeta); finishReplay(); }); }
+                onMain(() -> { REPEATER_WORKSPACE.response(requestTabId,result,metadata);if(repeaterTabId==requestTabId){loadRepeaterTab();if(replayResponse!=null)replayResponse.setText(lastReplayResponse);if(replayMeta!=null)replayMeta.setText(lastReplayMeta);}finishReplay(); });
+            } catch (Exception e) { onMain(() -> {REPEATER_WORKSPACE.response(requestTabId,message(e),getString(R.string.ui_request_failed_8bd1e));if(repeaterTabId==requestTabId){loadRepeaterTab();if(replayResponse!=null)replayResponse.setText(lastReplayResponse);if(replayMeta!=null)replayMeta.setText(lastReplayMeta);}finishReplay(); }); }
         })) finishReplay();
     }
 
@@ -572,11 +665,22 @@ public final class MainActivity extends AppCompatActivity {
 
     private View buildSettings() {
         LinearLayout body = scrollColumn(); addPageTitle(body, getString(R.string.nav_settings), UiText.get(R.string.ui_your_session_your_rules_90cdf));
+        MaterialCardView proxy = card(SURFACE, 20);
+        LinearLayout proxyBody = column(); proxyBody.setPadding(dp(18), dp(17), dp(18), dp(15));
+        proxyBody.addView(text(getString(R.string.proxy_title), 16, TEXT));
+        proxySummary = text("", 13, MUTED); addMargin(proxyBody, proxySummary, 7);
+        proxyExplanation = text("", 12, MUTED); proxyExplanation.setLineSpacing(dp(2), 1); addMargin(proxyBody, proxyExplanation, 8);
+        MaterialButton networkSettings = textButton(getString(R.string.proxy_open_settings));
+        networkSettings.setOnClickListener(v -> {
+            try { startActivity(new Intent(Settings.ACTION_WIRELESS_SETTINGS)); }
+            catch (android.content.ActivityNotFoundException unavailable) { toast(getString(R.string.link_unavailable)); }
+        });
+        proxyBody.addView(networkSettings); proxy.addView(proxyBody); body.addView(proxy); refreshSystemProxy();
         MaterialCardView ca = card(PRIMARY_DARK, 22); LinearLayout certificate = column(); certificate.setPadding(dp(18), dp(18), dp(18), dp(18));
         TextView caTitle = text(UiText.get(R.string.ui_https_inspection_aa985), 20, PRIMARY); caTitle.setCompoundDrawablesWithIntrinsicBounds(icon(GlyphDrawable.Kind.CERTIFICATE, PRIMARY), null, null, null); caTitle.setCompoundDrawablePadding(dp(10)); certificate.addView(caTitle);
         TextView caText = text(UiText.get(R.string.ui_install_this_device_s_sprig_ca_certificate_in_your_test_2aff7), 12, Color.rgb(176, 207, 184)); caText.setLineSpacing(dp(3), 1); addMargin(certificate, caText, 12);
         MaterialButton export = button(UiText.get(R.string.ui_export_ca_certificate_2fbf3), GlyphDrawable.Kind.EXPORT, true); export.setOnClickListener(v -> exportCa()); addMargin(certificate, export, 15);
-        MaterialButton instructions = textButton(UiText.get(R.string.ui_certificate_setup_5b9f5)); instructions.setTextColor(PRIMARY); instructions.setOnClickListener(v -> showCertificateSetup()); certificate.addView(instructions); ca.addView(certificate); body.addView(ca);
+        MaterialButton instructions = textButton(UiText.get(R.string.ui_certificate_setup_5b9f5)); instructions.setTextColor(PRIMARY); instructions.setOnClickListener(v -> showCertificateSetup()); certificate.addView(instructions); ca.addView(certificate); addMargin(body, ca, 12);
 
         addMargin(body, label(UiText.get(R.string.ui_capture_e80d5), MUTED), 24);
         body.addView(settingToggle(UiText.get(R.string.ui_inspect_https_8dbb7), UiText.get(R.string.ui_issue_local_certificates_for_hosts_in_scope_9f0e4), "mitm", true), spaced(-1, -2, 10));
@@ -602,6 +706,10 @@ public final class MainActivity extends AppCompatActivity {
         TextView restart = text(UiText.get(R.string.ui_app_selection_and_quic_changes_apply_to_the_next_captur_b22ab), 11, MUTED); restart.setLineSpacing(dp(2), 1); addMargin(body, restart, 12);
 
         addMargin(body, label(UiText.get(R.string.ui_session_c1085), MUTED), 24);
+        MaterialButton diagnostics = button(getString(R.string.diagnostics_title), GlyphDrawable.Kind.EXPORT, false);
+        diagnostics.setOnClickListener(v -> startActivity(new Intent(this, DiagnosticsActivity.class))); addMargin(body, diagnostics, 12);
+        MaterialButton projects = button(getString(R.string.projects_title), GlyphDrawable.Kind.EXPORT, false);
+        projects.setOnClickListener(v -> startActivity(new Intent(this, ProjectsActivity.class))); addMargin(body, projects, 12);
         MaterialButton har = button(UiText.get(R.string.ui_export_traffic_as_har_39edf), GlyphDrawable.Kind.EXPORT, false); har.setOnClickListener(v -> exportHar()); addMargin(body, har, 12);
         MaterialButton clear = button(UiText.get(R.string.ui_clear_http_history_6b4aa), GlyphDrawable.Kind.TRASH, false); clear.setOnClickListener(v -> confirmClear()); addMargin(body, clear, 8);
         MaterialCardView about = card(SURFACE, 20);
@@ -630,6 +738,13 @@ public final class MainActivity extends AppCompatActivity {
         }); info.addView(notice); about.addView(info); addMargin(body, about, 20);
         TextView foot = text(UiText.get(R.string.ui_sprig_java_edition_nlocal_inspection_workspace_no_cloud_a2bfd), 10, MUTED); foot.setLineSpacing(dp(5), 1); foot.setGravity(Gravity.CENTER); addMargin(body, foot, 30);
         return asScroll(body);
+    }
+
+    private void refreshSystemProxy() {
+        SystemProxyStatus status = SystemProxyStatus.read(this);
+        proxySummary.setText(status.summary(this));
+        proxySummary.setTextColor(status.kind == SystemProxyStatus.Kind.LOOPBACK ? AMBER : MUTED);
+        proxyExplanation.setText(status.explanationResource());
     }
 
     private View settingToggle(String title, String subtitle, String key, boolean fallback) {
@@ -673,6 +788,7 @@ public final class MainActivity extends AppCompatActivity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if(request==IMPORT_REQUEST){if(result==Activity.RESULT_OK&&data!=null&&data.getData()!=null)importRequestDocument(data.getData());return;}
         if (request == VPN_PERMISSION) { if (result == Activity.RESULT_OK) startCapture(); else toast(UiText.get(R.string.ui_vpn_permission_was_not_granted_411c8)); return; }
         if (result != Activity.RESULT_OK || data == null || data.getData() == null || (request != EXPORT_HAR && request != EXPORT_CA)) return;
         Uri destination = data.getData();
@@ -758,7 +874,7 @@ public final class MainActivity extends AppCompatActivity {
                 .setPositiveButton(UiText.get(R.string.ui_send_to_d5b8f), (dialog, which) -> {
                     String[] actions={getString(R.string.nav_repeater),"Intruder",UiText.get(R.string.ui_scanner_captured_request_0dc66)};
                     new MaterialAlertDialogBuilder(this).setTitle(UiText.get(R.string.ui_send_captured_request_a65ae)).setItems(actions,(choice,index)->{
-                        if(index==0){repeaterUrl=safe(exchange.url);repeaterRaw=rawRequest(exchange);repeaterProtocol=exchange.protocol;urlEditor=requestEditor=null;protocolEditor=null;navigation.setSelectedItemId(REPEATER);}
+                        if(index==0){try{addRepeaterTab(safe(exchange.url),rawRequest(exchange),exchange.protocol);navigation.setSelectedItemId(REPEATER);}catch(IllegalArgumentException e){showError(getString(R.string.workflow_limit),e);}}
                         else if(index==1)startActivity(new Intent(this,IntruderActivity.class).putExtra("seed_url",exchange.url).putExtra("exchange_id",exchange.id));
                         else startActivity(new Intent(this,ScannerActivity.class).putExtra("seed_url",exchange.url).putExtra("exchange_id",exchange.id));
                     }).show();
@@ -781,7 +897,7 @@ public final class MainActivity extends AppCompatActivity {
     private final class TrafficAdapter extends RecyclerView.Adapter<TrafficHolder> {
         private List<Exchange> items = Collections.emptyList();
         TrafficAdapter() { setHasStableIds(true); }
-        void submit(List<Exchange> next) { items = next; notifyDataSetChanged(); }
+        void submit(List<Exchange> next,androidx.recyclerview.widget.DiffUtil.DiffResult diff) { items = next; diff.dispatchUpdatesTo(this); }
         @Override public long getItemId(int position) { return items.get(position).id; }
         @NonNull @Override public TrafficHolder onCreateViewHolder(@NonNull ViewGroup parent, int type) {
             MaterialCardView card = card(SURFACE, 17); RecyclerView.LayoutParams params = new RecyclerView.LayoutParams(-1, -2); params.bottomMargin = dp(8); card.setLayoutParams(params);

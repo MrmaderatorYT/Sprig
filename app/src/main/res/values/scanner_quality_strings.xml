@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+<string name="scanner_review_action">Review finding</string>
+<string name="scanner_review_explanation">This is your assessment. It does not change the scanner’s automatic confidence or evidence. Review states are retained in this report and its exports.</string>
+<string name="scanner_review_confirmed">Manually confirmed</string>
+<string name="scanner_review_false_positive">False positive</string>
+<string name="scanner_review_accepted">Accepted risk</string>
+<string name="scanner_review_unreviewed">Unreviewed</string>
+<string name="scanner_finding_summary">%1$s · %2$s · %3$s</string>
+</resources>

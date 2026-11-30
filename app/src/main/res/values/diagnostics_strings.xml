@@ -1,0 +1,5 @@
+<resources>
+<string name="diagnostics_title">Local diagnostics</string>
+<string name="diagnostics_explanation">Measure resources for up to 60 seconds while capture or a tool is running. Reports stay in memory until you explicitly export them. They contain resource counters, not captured traffic. Leaving this screen stops measurement. Frame intervals describe this screen only; battery readings while charging do not measure energy use.</string>
+<string name="diagnostics_start">Measure for 60 seconds</string><string name="diagnostics_stop">Finish measurement</string><string name="diagnostics_export">Export local report</string><string name="diagnostics_failed">Measurement or export failed: %1$s</string><string name="diagnostics_exported">Report exported</string>
+</resources>

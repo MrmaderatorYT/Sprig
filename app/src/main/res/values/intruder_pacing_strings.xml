@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?><resources>
+<string name="intruder_safe_retries">Retries for GET/HEAD/OPTIONS only</string>
+<string name="intruder_retry_after">Honor Retry-After on 429/503 for all workers (maximum 60 s; missing/invalid header: 1 s). This delays subsequent attempts and never retries a completed state-changing request.</string>
+</resources>

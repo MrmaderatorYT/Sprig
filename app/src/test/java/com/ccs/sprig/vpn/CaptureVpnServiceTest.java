@@ -73,6 +73,22 @@ public class CaptureVpnServiceTest {
             assertEquals(1,original.closes.get());assertEquals("",CaptureVpnService.lastError());assertFalse(shadow().isStoppedBySelf());
         }finally{release.countDown();}
     }
+    @Test public void handoverRebuildsOnceAndLateEventsCannotRestartStoppedCapture()throws Exception{
+        command(CaptureVpnService.ACTION_START,1);await(CaptureVpnService::isRunning);
+        FakeCapture first=created.get(0);service.networkChanged(true);
+        await(()->created.size()==2&&CaptureVpnService.isRunning());assertEquals(1,first.closes.get());
+        command(CaptureVpnService.ACTION_STOP,2);await(()->!CaptureVpnService.isRunning());
+        service.networkChanged(true);CountDownLatch drained=new CountDownLatch(1);executor().executeLatest(drained::countDown);assertTrue(drained.await(3,TimeUnit.SECONDS));
+        assertEquals(2,created.size());assertFalse(CaptureVpnService.isRunning());
+    }
+    @Test public void offlineRetainsTunnelAndReconnectRebuildsButRevokeNeverResumes()throws Exception{
+        command(CaptureVpnService.ACTION_START,1);await(CaptureVpnService::isRunning);FakeCapture first=created.get(0);
+        service.networkChanged(false);await(()->handled()>=2);CountDownLatch waiting=new CountDownLatch(1);executor().executeLatest(waiting::countDown);assertTrue(waiting.await(3,TimeUnit.SECONDS));
+        assertTrue(CaptureVpnService.isRunning());assertEquals(0,first.closes.get());
+        service.networkChanged(true);await(()->created.size()==2&&CaptureVpnService.isRunning());assertEquals(1,first.closes.get());
+        service.onRevoke();await(()->!CaptureVpnService.isRunning());service.networkChanged(true);
+        CountDownLatch drained=new CountDownLatch(1);executor().executeLatest(drained::countDown);assertTrue(drained.await(3,TimeUnit.SECONDS));assertEquals(2,created.size());
+    }
     private static void await(BooleanSupplier condition)throws Exception{long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);while(!condition.getAsBoolean()&&System.nanoTime()<end)Thread.sleep(5);assertTrue("Lifecycle condition must complete",condition.getAsBoolean());}
     private static final class FakeCapture implements CaptureVpnService.CaptureHandle {
         final TunEngine.Listener listener;final AtomicInteger closes=new AtomicInteger();volatile String startFailure;volatile CountDownLatch closeEntered,closeRelease;

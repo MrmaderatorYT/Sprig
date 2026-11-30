@@ -136,4 +136,18 @@
         <item quantity="other">%d спроби</item>
     </plurals>
     <string name="workspace_busy">Черга завдань заповнена. Дочекайтеся завершення поточної дії та повторіть.</string>
+    <string name="capture_apps_summary">Вибір застосунків VPN: %1$s</string>
+    <string name="capture_apps_hint">Для захоплення браузера виберіть його в Налаштування → Застосунки для захоплення або виберіть всі. Зміни діють після перезапуску захоплення.</string>
+    <string name="proxy_title">Системний HTTP-проксі</string>
+    <string name="proxy_none">Android не повідомляє про HTTP-проксі</string>
+    <string name="proxy_direct">HTTP-проксі: %1$s:%2$d</string>
+    <string name="proxy_loopback">Проксі на цьому пристрої: %1$s:%2$d</string>
+    <string name="proxy_pac">Увімкнено автоматичне налаштування проксі (PAC)</string>
+    <string name="proxy_unavailable">Статус проксі Android недоступний</string>
+    <string name="proxy_host_hidden">адресу приховано</string>
+    <string name="proxy_local_vpn_hint">Sprig захоплює трафік через локальний VPN. Налаштовувати HTTP-проксі вручну не потрібно.</string>
+    <string name="proxy_loopback_hint">Якщо цей локальний проксі вже не працює, браузер може показувати ERR_PROXY_CONNECTION_FAILED. Для VPN-захоплення Sprig не потрібен HTTP-проксі. Перевірте системні налаштування проксі та налаштування Wi-Fi.</string>
+    <string name="proxy_direct_hint">Android повідомляє про HTTP-проксі. Недоступний проксі може блокувати роботу браузера. Для VPN-захоплення Sprig не потрібен HTTP-проксі; перевірте це налаштування, якщо виникають помилки з’єднання.</string>
+    <string name="proxy_pac_hint">Android може вибирати проксі для кожної URL-адреси за допомогою PAC-скрипту. Sprig не виконує скрипт і не показує його адресу. Якщо браузер не працює, перевірте системні налаштування проксі та Wi-Fi; для VPN-захоплення Sprig не потрібен HTTP-проксі.</string>
+    <string name="proxy_open_settings">Відкрити налаштування мережі</string>
 </resources>
