@@ -78,6 +78,7 @@ public final class WebSocketHub implements Closeable {
     private final LinkedHashMap<Long,MemoryBudget.Reservation> historyLeases=new LinkedHashMap<>();
     private final LinkedHashMap<Long,MemoryBudget.Reservation> sessionLeases=new LinkedHashMap<>();
     private long droppedHistory;private volatile boolean disposed;
+    private volatile WebSocketRules rules=new WebSocketRules(null);
     private final ThreadPoolExecutor work=new ThreadPoolExecutor(0,24,30,TimeUnit.SECONDS,new SynchronousQueue<>(),r->{Thread t=new Thread(r,"sprig-websocket");t.setDaemon(true);return t;});
     private final ScheduledThreadPoolExecutor deadlines=new ScheduledThreadPoolExecutor(1,r->{Thread t=new Thread(r,"sprig-websocket-deadline");t.setDaemon(true);return t;});
     private Semaphore slots=new Semaphore(4);
@@ -97,30 +98,38 @@ public final class WebSocketHub implements Closeable {
         activeSlots++;return new Reservation(slots,lease);
     }
     public WebSocketInterceptor interceptor(){return interceptor;}
+    /** Replaces the match-and-replace rules; they apply to messages delivered from now on. */
+    public void setRules(WebSocketRules value){rules=value==null?new WebSocketRules(null):value;}
+    public WebSocketRules rules(){return rules;}
     public synchronized List<Session> sessions(){List<Session> result=new ArrayList<>();for(Session session:sessions.values())result.add(new Session(session));Collections.reverse(result);return result;}
     public synchronized List<Message> messages(long sessionId){List<Message> result=new ArrayList<>();for(Message message:history.values())if(sessionId==0||message.sessionId==sessionId)result.add(message);Collections.reverse(result);return result;}
     public Session connect(String url,String extraHeaders)throws IOException {
         try(Reservation reservation=reserve()){
             ClientTransport connection=opener.open(url,extraHeaders);boolean adopted=false;
-            try{Session session=adopt(reservation,connection.url,true,connection.requestHeaders,connection.responseHeaders,null,null,null,connection.input,connection.output,connection.socket,connection.onClosed);adopted=true;return session;}
+            try{Session session=adopt(reservation,connection.url,true,connection.requestHeaders,connection.responseHeaders,null,null,null,connection.input,connection.output,connection.socket,connection.onClosed,null,null);adopted=true;return session;}
             finally{if(!adopted){try{connection.socket.close();}catch(IOException ignored){}if(connection.onClosed!=null)connection.onClosed.run();}}
         }
     }
     /** Caller must validate and send the 101 response before starting this ownership handoff. */
     public Session adoptProxy(Reservation reservation,String url,String request,String response,InputStream clientInput,OutputStream clientOutput,Socket client,
                               InputStream originInput,OutputStream originOutput,Socket origin,Runnable onClosed)throws IOException {
-        return adopt(reservation,url,false,request,response,clientInput,clientOutput,client,originInput,originOutput,origin,onClosed);
+        return adopt(reservation,url,false,request,response,clientInput,clientOutput,client,originInput,originOutput,origin,onClosed,null,null);
+    }
+    /** As above with per-leg permessage-deflate codecs (either may be null); the hub owns and closes them. */
+    public Session adoptProxy(Reservation reservation,String url,String request,String response,InputStream clientInput,OutputStream clientOutput,Socket client,
+                              InputStream originInput,OutputStream originOutput,Socket origin,Runnable onClosed,PerMessageDeflate clientCodec,PerMessageDeflate originCodec)throws IOException {
+        return adopt(reservation,url,false,request,response,clientInput,clientOutput,client,originInput,originOutput,origin,onClosed,clientCodec,originCodec);
     }
     private Session adopt(Reservation reservation,String url,boolean manual,String request,String response,InputStream clientInput,OutputStream clientOutput,Socket client,
-                          InputStream originInput,OutputStream originOutput,Socket origin,Runnable onClosed)throws IOException {
-        reservation.claim();
+                          InputStream originInput,OutputStream originOutput,Socket origin,Runnable onClosed,PerMessageDeflate clientCodec,PerMessageDeflate originCodec)throws IOException {
+        try{reservation.claim();}catch(IOException error){if(clientCodec!=null)clientCodec.close();if(originCodec!=null)originCodec.close();throw error;}
         try {
             if(client!=null)client.setSoTimeout(0);origin.setSoTimeout(0);
             Session info=new Session(ids.incrementAndGet(),url,manual,request,response);reservation.metadata.resize(2048+2L*(info.url.length()+info.requestHeaders.length()+info.responseHeaders.length()));
-            LiveSession session=new LiveSession(info,reservation,clientInput,clientOutput,client,originInput,originOutput,origin,onClosed);
+            LiveSession session=new LiveSession(info,reservation,clientInput,clientOutput,client,originInput,originOutput,origin,onClosed,clientCodec,originCodec);
             synchronized(this){if(disposed)throw new IOException("WebSocket hub closed during handshake");sessions.put(info.id,info);sessionLeases.put(info.id,reservation.metadata);reservation.metadataTransferred=true;live.put(info.id,session);while(sessions.size()>32){Long oldest=null;for(Session s:sessions.values())if(!live.containsKey(s.id)){oldest=s.id;break;}if(oldest==null)break;sessions.remove(oldest);sessionLeases.remove(oldest).close();}}
             changed();session.start();return new Session(info);
-        }catch(IOException|RuntimeException error){reservation.release();if(client!=null)try{client.close();}catch(IOException ignored){}try{origin.close();}catch(IOException ignored){}throw error;}
+        }catch(IOException|RuntimeException error){reservation.release();if(clientCodec!=null)clientCodec.close();if(originCodec!=null)originCodec.close();if(client!=null)try{client.close();}catch(IOException ignored){}try{origin.close();}catch(IOException ignored){}throw error;}
     }
     public void sendText(long sessionId,String text)throws IOException{send(sessionId,1,text.getBytes(StandardCharsets.UTF_8));}
     public void sendBinary(long sessionId,byte[] payload)throws IOException{send(sessionId,2,payload);}
@@ -159,13 +168,13 @@ public final class WebSocketHub implements Closeable {
         volatile boolean userClosing;
         int queuedBytes;
         LiveSession(Session info,Reservation reservation,InputStream clientInput,OutputStream clientOutput,Socket client,
-                    InputStream originInput,OutputStream originOutput,Socket origin,Runnable onClosed){this.info=info;this.reservation=reservation;this.onClosed=onClosed;this.client=client==null?null:new Endpoint(clientInput,clientOutput,client,true,false);this.origin=new Endpoint(originInput,originOutput,origin,false,true);}
+                    InputStream originInput,OutputStream originOutput,Socket origin,Runnable onClosed,PerMessageDeflate clientCodec,PerMessageDeflate originCodec){this.info=info;this.reservation=reservation;this.onClosed=onClosed;this.client=client==null?null:new Endpoint(clientInput,clientOutput,client,true,false,clientCodec);this.origin=new Endpoint(originInput,originOutput,origin,false,true,originCodec);if(client==null&&clientCodec!=null)clientCodec.close();}
         void start(){try{submit(()->readLoop(origin,SERVER_TO_CLIENT,client));submit(()->deliver(toOrigin,origin,CLIENT_TO_SERVER));submit(()->deliver(toClient,client,SERVER_TO_CLIENT));if(client!=null)submit(()->readLoop(client,CLIENT_TO_SERVER,origin));}catch(RejectedExecutionException error){terminate(1013,"WebSocket worker budget is busy");}}
         void submit(Runnable task){FutureTask<Void> future=new FutureTask<>(()->{task.run();return null;});tasks.add(future);work.execute(future);}
         void enqueue(String direction,int opcode,byte[] payload,boolean injected)throws IOException {
             synchronized(this){if(closed.get()||userClosing||injected&&!info.state.equals("OPEN")){if(!injected){record(info.id,System.currentTimeMillis(),direction,opcode,payload,"Dropped during close");return;}throw new IOException("WebSocket is closing");}if(queuedBytes+payload.length>MAX_QUEUED_BYTES)throw new IOException("WebSocket message queue exceeds 2 MiB");MemoryBudget.Reservation lease=budget.tryReserve(MemoryBudget.Category.WEBSOCKET_QUEUE,payload.length+128L);if(lease==null)throw new IOException("Shared memory budget is busy: WebSocket delivery");Data data;try{data=new Data(opcode,injected?payload.clone():payload,injected,lease);}catch(RuntimeException|Error failure){lease.close();throw failure;}ArrayBlockingQueue<Data> queue=direction.equals(CLIENT_TO_SERVER)?toOrigin:toClient;if(!queue.offer(data)){lease.close();throw new IOException("WebSocket message queue is full");}queuedBytes+=payload.length;}
         }
-        void readLoop(Endpoint source,String direction,Endpoint destination){int fragmented=-1;ByteArrayOutputStream fragments=null;
+        void readLoop(Endpoint source,String direction,Endpoint destination){int fragmented=-1;boolean compressed=false;ByteArrayOutputStream fragments=null;
             try {
                 while(!closed.get()){
                     WebSocketFrames.Frame frame=source.readFrame();
@@ -182,12 +191,12 @@ public final class WebSocketHub implements Closeable {
                     if(userClosing){record(info.id,System.currentTimeMillis(),direction,frame.opcode,frame.payload,"Dropped during close");continue;}
                     if(frame.opcode==0){if(fragmented<0)throw new WebSocketFrames.ProtocolException(1002,"Unexpected WebSocket continuation");}
                     else if(fragmented>=0)throw new WebSocketFrames.ProtocolException(1002,"New data opcode inside a fragmented message");
-                    if(fragmented<0&&frame.fin){if(frame.opcode==1)WebSocketFrames.validateText(frame.payload);enqueue(direction,frame.opcode,frame.payload,false);}
+                    if(fragmented<0&&frame.fin){byte[] message=frame.rsv1?source.codec.decompress(frame.payload,WebSocketFrames.MAX_MESSAGE_BYTES):frame.payload;if(frame.opcode==1)WebSocketFrames.validateText(message);enqueue(direction,frame.opcode,message,false);}
                     else {
-                        if(fragmented<0){fragmented=frame.opcode;fragments=new ByteArrayOutputStream();}
+                        if(fragmented<0){fragmented=frame.opcode;compressed=frame.rsv1;fragments=new ByteArrayOutputStream();}
                         if(fragments.size()+frame.payload.length>WebSocketFrames.MAX_MESSAGE_BYTES)throw new WebSocketFrames.ProtocolException(1009,"Fragmented WebSocket message exceeds 1 MiB");
                         fragments.write(frame.payload);
-                        if(frame.fin){byte[] message=fragments.toByteArray();if(fragmented==1)WebSocketFrames.validateText(message);enqueue(direction,fragmented,message,false);fragmented=-1;fragments=null;}
+                        if(frame.fin){byte[] message=fragments.toByteArray();if(compressed)message=source.codec.decompress(message,WebSocketFrames.MAX_MESSAGE_BYTES);if(fragmented==1)WebSocketFrames.validateText(message);enqueue(direction,fragmented,message,false);fragmented=-1;compressed=false;fragments=null;}
                     }
                 }
             }catch(WebSocketFrames.ProtocolException violation){fail(violation.closeCode,violation.getMessage());}
@@ -203,11 +212,12 @@ public final class WebSocketHub implements Closeable {
                     if(client==null||client.closeForwarded&&origin.closeForwarded)terminate(code,"");else closeLater(code,"");continue;
                 }
                 if(userClosing||!info.state.equals("OPEN")&&interceptor.isEnabled()){record(info.id,data.time,direction,data.opcode,data.payload,"Dropped during close");continue;}
-                try(WebSocketInterceptor.Decision decision=interceptor.interceptLeased(info.id,direction,data.opcode,data.payload,()->info.state.equals("OPEN")&&!closed.get())){byte[] forwarded=decision.payload;
+                byte[] rewritten=data.injected?data.payload:rules.apply(direction,data.opcode,data.payload);
+                try(WebSocketInterceptor.Decision decision=interceptor.interceptLeased(info.id,direction,data.opcode,rewritten,()->info.state.equals("OPEN")&&!closed.get())){byte[] forwarded=decision.payload;
                 if(forwarded==null||closed.get()||userClosing){record(info.id,data.time,direction,data.opcode,data.payload,"Dropped");continue;}
                 if(data.opcode==1)WebSocketFrames.validateText(forwarded);
                 if(destination!=null)try{destination.data(data.opcode,forwarded);}catch(IOException failure){if(destination.closeSent&&!info.state.equals("OPEN")){record(info.id,data.time,direction,data.opcode,data.payload,"Dropped during close");continue;}throw failure;}
-                String state=Arrays.equals(data.payload,forwarded)?data.injected?"Injected":destination==null?"Received":"Forwarded":"Edited";
+                String state=Arrays.equals(data.payload,forwarded)?data.injected?"Injected":destination==null?"Received":"Forwarded":Arrays.equals(rewritten,forwarded)?"Rewritten":"Edited";
                 record(info.id,data.time,direction,data.opcode,forwarded,state);}
             }finally{if(data.opcode!=8){data.close();synchronized(this){queuedBytes-=data.payload.length;}}}}}
             catch(InterruptedException stopped){Thread.currentThread().interrupt();}
@@ -216,15 +226,19 @@ public final class WebSocketHub implements Closeable {
         void beginClose(int code,String reason){if(closed.get())return;userClosing=true;info.state="CLOSING";interceptor.cancelSession(info.id);closeLater(code,"");try{submit(()->{byte[] payload=WebSocketFrames.closePayload(code,reason);try{origin.control(8,payload);if(client!=null)client.control(8,payload);}catch(IOException error){terminate(code,message(error));}});}catch(RejectedExecutionException busy){terminate(code,reason);}changed();}
         void fail(int code,String reason){if(closed.get())return;info.state="CLOSING";info.error=bounded(reason,512);interceptor.cancelSession(info.id);try{byte[] payload=WebSocketFrames.closePayload(code==1006?1001:code,"Sprig protocol error");origin.control(8,payload);if(client!=null)client.control(8,payload);}catch(IOException ignored){}finally{terminate(code,reason);}}
         synchronized void closeLater(int code,String error){if(closeDeadline==null)closeDeadline=deadlines.schedule(()->terminate(code,error),5,TimeUnit.SECONDS);}
-        void terminate(int code,String error){if(!closed.compareAndSet(false,true))return;info.state=error.isEmpty()?"CLOSED":"ERROR";info.closeCode=code;info.closedMillis=System.currentTimeMillis();if(!error.isEmpty())info.error=bounded(error,512);ScheduledFuture<?> deadline=closeDeadline;if(deadline!=null)deadline.cancel(false);interceptor.cancelSession(info.id);closeSocket(origin.socket);if(client!=null)closeSocket(client.socket);for(FutureTask<Void> task:tasks)task.cancel(true);synchronized(this){drain(toOrigin);drain(toClient);}synchronized(WebSocketHub.this){live.remove(info.id);}reservation.release();if(onClosed!=null)try{onClosed.run();}catch(RuntimeException ignored){}changed();}
+        void terminate(int code,String error){if(!closed.compareAndSet(false,true))return;info.state=error.isEmpty()?"CLOSED":"ERROR";info.closeCode=code;info.closedMillis=System.currentTimeMillis();if(!error.isEmpty())info.error=bounded(error,512);ScheduledFuture<?> deadline=closeDeadline;if(deadline!=null)deadline.cancel(false);interceptor.cancelSession(info.id);closeSocket(origin.socket);if(client!=null)closeSocket(client.socket);for(FutureTask<Void> task:tasks)task.cancel(true);origin.closeCodec();if(client!=null)client.closeCodec();synchronized(this){drain(toOrigin);drain(toClient);}synchronized(WebSocketHub.this){live.remove(info.id);}reservation.release();if(onClosed!=null)try{onClosed.run();}catch(RuntimeException ignored){}changed();}
         final class Endpoint {
-            final InputStream input;final OutputStream output;final Socket socket;final boolean expectMask,maskOutput;
+            final InputStream input;final OutputStream output;final Socket socket;final boolean expectMask,maskOutput;final PerMessageDeflate codec;
             final Object frames=new Object(),messages=new Object();volatile boolean closeSeen,closeSent,closeForwarded;
-            Endpoint(InputStream input,OutputStream output,Socket socket,boolean expectMask,boolean maskOutput){this.input=input;this.output=output;this.socket=socket;this.expectMask=expectMask;this.maskOutput=maskOutput;}
-            WebSocketFrames.Frame readFrame()throws IOException{int first=input.read();if(first<0)return null;ScheduledFuture<?> timeout=deadlines.schedule(()->terminate(1006,"WebSocket frame read timed out"),frameReadMillis,TimeUnit.MILLISECONDS);try{return WebSocketFrames.readFollowing(input,expectMask,first);}finally{timeout.cancel(false);}}
+            Endpoint(InputStream input,OutputStream output,Socket socket,boolean expectMask,boolean maskOutput,PerMessageDeflate codec){this.input=input;this.output=output;this.socket=socket;this.expectMask=expectMask;this.maskOutput=maskOutput;this.codec=codec;}
+            void closeCodec(){if(codec!=null)codec.close();}
+            WebSocketFrames.Frame readFrame()throws IOException{int first=input.read();if(first<0)return null;ScheduledFuture<?> timeout=deadlines.schedule(()->terminate(1006,"WebSocket frame read timed out"),frameReadMillis,TimeUnit.MILLISECONDS);try{return WebSocketFrames.readFollowing(input,expectMask,first,codec!=null);}finally{timeout.cancel(false);}}
             void control(int opcode,byte[] payload)throws IOException{ScheduledFuture<?> timeout=deadlines.schedule(()->terminate(1006,"WebSocket control write timed out"),5,TimeUnit.SECONDS);try{if(opcode==8)synchronized(messages){controlFrame(opcode,payload);}else controlFrame(opcode,payload);}finally{timeout.cancel(false);}}
             void controlFrame(int opcode,byte[] payload)throws IOException{synchronized(frames){if(closed.get())throw new IOException("WebSocket session closed");if(opcode==8){if(closeSent)return;closeSent=true;}WebSocketFrames.write(output,maskOutput,true,opcode,payload,random);}}
-            void data(int opcode,byte[] payload)throws IOException{ScheduledFuture<?> timeout=deadlines.schedule(()->terminate(1006,"WebSocket data write timed out"),30,TimeUnit.SECONDS);try{synchronized(messages){int offset=0;do{int count=Math.min(16384,payload.length-offset);synchronized(frames){if(closed.get()||closeSent)throw new IOException("WebSocket session closing");WebSocketFrames.write(output,maskOutput,offset+count==payload.length,offset==0?opcode:0,payload,offset,count,random);}offset+=count;}while(offset<payload.length);}}finally{timeout.cancel(false);}}
+            void data(int opcode,byte[] message)throws IOException{ScheduledFuture<?> timeout=deadlines.schedule(()->terminate(1006,"WebSocket data write timed out"),30,TimeUnit.SECONDS);try{synchronized(messages){
+                // Compression and writing share the message lock so the compressor's context follows wire order.
+                boolean compress=codec!=null&&message.length>=PerMessageDeflate.MIN_COMPRESS_BYTES;byte[] payload=compress?codec.compress(message):message;
+                int offset=0;do{int count=Math.min(16384,payload.length-offset);synchronized(frames){if(closed.get()||closeSent)throw new IOException("WebSocket session closing");WebSocketFrames.write(output,maskOutput,offset+count==payload.length,compress&&offset==0,offset==0?opcode:0,payload,offset,count,random);}offset+=count;}while(offset<payload.length);}}finally{timeout.cancel(false);}}
         }
     }
     private static void drain(ArrayBlockingQueue<Data> queue){Data item;while((item=queue.poll())!=null)item.close();}

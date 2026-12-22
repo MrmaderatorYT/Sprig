@@ -36,7 +36,17 @@ public final class Hpack {
         finally { input.release(); }
     }
     public synchronized byte[] encode(int stream, List<String[]> headers) throws IOException {
-        DefaultHttp2Headers values = new DefaultHttp2Headers(true);
+        return encode(stream, headers, true);
+    }
+    /**
+     * Encodes names and values exactly as given, without RFC 9113 field validation. Only the explicit
+     * raw Repeater path may use it; proxied and normalized requests keep the validating encoder.
+     */
+    public synchronized byte[] encodeUnvalidated(int stream, List<String[]> headers) throws IOException {
+        return encode(stream, headers, false);
+    }
+    private byte[] encode(int stream, List<String[]> headers, boolean validate) throws IOException {
+        DefaultHttp2Headers values = new DefaultHttp2Headers(validate);
         long size = 0;
         try {
             for (String[] header : headers) {

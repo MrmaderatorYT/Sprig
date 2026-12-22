@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicLong;
 public final class SessionStore {
     private final LinkedHashMap<Long,Stored> entries=new LinkedHashMap<>();
     private final CopyOnWriteArrayList<Runnable> listeners=new CopyOnWriteArrayList<>();
+    private final CopyOnWriteArrayList<java.util.function.Consumer<Exchange>> recordListeners=new CopyOnWriteArrayList<>();
     private final AtomicLong ids=new AtomicLong();
     private final int maxEntries;
     private final long maxBytes;
@@ -50,7 +51,12 @@ public final class SessionStore {
                 }
             }
         }changed();
+        // Record listeners (for example a project journal) also see exchanges evicted from or too large for memory.
+        for(java.util.function.Consumer<Exchange> listener:recordListeners)try{listener.accept(e.copy());}catch(RuntimeException ignored){}
     }
+    /** Called on the recording thread for every recorded exchange; listeners must not block. */
+    public void addRecordListener(java.util.function.Consumer<Exchange> listener){recordListeners.addIfAbsent(listener);}
+    public void removeRecordListener(java.util.function.Consumer<Exchange> listener){recordListeners.remove(listener);}
     private void evictOldest(){Iterator<Stored> iterator=entries.values().iterator();Stored oldest=iterator.next();iterator.remove();release(oldest);}
     private void release(Stored value){bytes-=value.size;value.reservation.close();}
     /** Newest first; metadata snapshots with read-only body arrays. External retained snapshots are not budget-owned. */

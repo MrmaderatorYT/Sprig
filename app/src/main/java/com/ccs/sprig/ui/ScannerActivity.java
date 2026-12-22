@@ -72,7 +72,7 @@ public final class ScannerActivity extends AppCompatActivity {
     private Session session;
     private TextInputEditText seed;
     private MaterialButton start,cancel,limits,export,checks,insertions;
-    private MaterialSwitch crawl,active,stateful;
+    private MaterialSwitch crawl,active,stateful,intrusive;
     private TextView status,summary,empty;
     private LinearProgressIndicator progress;
     private FindingsAdapter adapter;
@@ -118,6 +118,10 @@ public final class ScannerActivity extends AppCompatActivity {
         toggles.addView(crawl,new LinearLayout.LayoutParams(0,-2,1));toggles.addView(active,new LinearLayout.LayoutParams(0,-2,1));add(form,toggles,6);
         stateful=new MaterialSwitch(this);stateful.setText(getString(R.string.scanner_stateful));stateful.setTextSize(12);stateful.setTextColor(AMBER);stateful.setChecked(session.allowStateful);stateful.setVisibility(session.isPost()?View.VISIBLE:View.GONE);stateful.setOnCheckedChangeListener((button,enabled)->{session.allowStateful=enabled;render();});add(form,stateful,0);
         if(session.isPost())add(form,text(UiText.get(R.string.ui_post_replays_can_change_server_state_the_original_captu_e5172),10,MUTED),3);
+        intrusive=new MaterialSwitch(this);intrusive.setText(getString(R.string.scanner_intrusive));intrusive.setTextSize(12);intrusive.setTextColor(AMBER);intrusive.setChecked(session.intrusive);
+        intrusive.setOnCheckedChangeListener((button,enabled)->{if(!enabled){session.intrusive=false;session.enabled.removeIf(ScannerActivity::isIntrusive);render();return;}if(session.intrusive)return;button.setChecked(false);
+            new MaterialAlertDialogBuilder(this).setTitle(R.string.scanner_intrusive).setMessage(R.string.scanner_intrusive_warning).setNegativeButton(R.string.common_cancel,null).setPositiveButton(R.string.scanner_intrusive_allow,(d,w)->{session.intrusive=true;intrusive.setChecked(true);render();}).show();});
+        add(form,intrusive,0);
         LinearLayout advanced=row();checks=outline(UiText.get(R.string.ui_checks_5098d));insertions=outline(UiText.get(R.string.ui_insertion_points_a511f));checks.setOnClickListener(v->showChecks());insertions.setOnClickListener(v->showInsertions());advanced.addView(checks,new LinearLayout.LayoutParams(0,-2,1));LinearLayout.LayoutParams inputsParams=new LinearLayout.LayoutParams(0,-2,1);inputsParams.leftMargin=dp(8);advanced.addView(insertions,inputsParams);add(form,advanced,4);
         limits=outline("");limits.setOnClickListener(v->showLimits());add(form,limits,4);
         LinearLayout actions=row();start=filled(UiText.get(R.string.ui_start_scan_3c6cf));cancel=outline(getString(R.string.common_cancel));start.setOnClickListener(v->startScan());cancel.setOnClickListener(v->{session.cancel();render();});
@@ -159,16 +163,23 @@ public final class ScannerActivity extends AppCompatActivity {
             }catch(IllegalArgumentException error){Toast.makeText(this,error.getMessage(),Toast.LENGTH_LONG).show();}
         }));dialog.show();
     }
+    private static boolean isIntrusive(String id){CheckRegistry.Definition d=CheckRegistry.find(id);return d!=null&&d.intrusive;}
     private void showChecks(){
-        List<CheckRegistry.Definition> registry=CheckRegistry.all();String[] names=new String[registry.size()];boolean[] selected=new boolean[registry.size()];Set<String> draft=new LinkedHashSet<>(session.enabled);
-        for(int i=0;i<registry.size();i++){CheckRegistry.Definition check=registry.get(i);names[i]=ScannerLabels.title(check)+" · "+getString(check.active?R.string.label_active:R.string.label_passive)+"\n"+ScannerLabels.description(check);selected[i]=draft.contains(check.id);}
-        new MaterialAlertDialogBuilder(this).setTitle(UiText.get(R.string.ui_check_categories_f571a)).setMultiChoiceItems(names,selected,(dialog,index,checked)->{if(checked)draft.add(registry.get(index).id);else draft.remove(registry.get(index).id);})
+        List<CheckRegistry.Definition> registry=new ArrayList<>();for(CheckRegistry.Definition check:CheckRegistry.all())if(!check.intrusive||session.intrusive)registry.add(check);
+        List<com.ccs.sprig.core.scanner.CustomCheck> custom=new ArrayList<>();for(com.ccs.sprig.core.scanner.CustomCheck check:session.custom)if(!check.intrusive||session.intrusive)custom.add(check);
+        int total=registry.size()+custom.size();String[] names=new String[total];boolean[] selected=new boolean[total];String[] ids=new String[total];Set<String> draft=new LinkedHashSet<>(session.enabled);
+        for(int i=0;i<registry.size();i++){CheckRegistry.Definition check=registry.get(i);ids[i]=check.id;
+            String kind=getString(check.active?R.string.label_active:R.string.label_passive)+(check.intrusive?" · "+getString(R.string.scanner_label_intrusive):"")+(check.needsOob?" · "+getString(R.string.scanner_label_oob):"");
+            names[i]=ScannerLabels.title(check)+" · "+kind+"\n"+ScannerLabels.description(check);selected[i]=draft.contains(check.id);}
+        for(int j=0;j<custom.size();j++){int i=registry.size()+j;com.ccs.sprig.core.scanner.CustomCheck check=custom.get(j);ids[i]=check.scanId();
+            names[i]=check.title+" · "+getString(R.string.scanner_label_custom)+" · "+getString(check.active?R.string.label_active:R.string.label_passive)+(check.usesOob()?" · "+getString(R.string.scanner_label_oob):"")+(check.description.isEmpty()?"":"\n"+check.description);selected[i]=draft.contains(ids[i]);}
+        new MaterialAlertDialogBuilder(this).setTitle(UiText.get(R.string.ui_check_categories_f571a)).setMultiChoiceItems(names,selected,(dialog,index,checked)->{if(checked)draft.add(ids[index]);else draft.remove(ids[index]);})
                 .setPositiveButton(getString(R.string.common_save),(dialog,which)->{session.enabled.clear();session.enabled.addAll(draft);render();})
                 .setNeutralButton(UiText.get(R.string.ui_defaults_42881),(dialog,which)->{session.enabled.clear();session.enabled.addAll(CheckRegistry.defaultIds());render();}).setNegativeButton(getString(R.string.common_cancel),null).show();
     }
     private void showInsertions(){
         LinearLayout body=column();body.setPadding(dp(22),0,dp(22),dp(8));List<MaterialSwitch> switches=new ArrayList<>();
-        String[] names={UiText.get(R.string.ui_url_query_parameters_2b6ce),UiText.get(R.string.ui_explicit_headers_81715),UiText.get(R.string.ui_captured_post_form_fields_b9e9b),UiText.get(R.string.ui_captured_post_json_string_leaves_7cfc1)};ScanConfig.InsertionType[] types=ScanConfig.InsertionType.values();
+        String[] names={UiText.get(R.string.ui_url_query_parameters_2b6ce),UiText.get(R.string.ui_explicit_headers_81715),UiText.get(R.string.ui_captured_post_form_fields_b9e9b),UiText.get(R.string.ui_captured_post_json_string_leaves_7cfc1),getString(R.string.scanner_point_path),getString(R.string.scanner_point_cookie),getString(R.string.scanner_point_xml)};ScanConfig.InsertionType[] types=ScanConfig.InsertionType.values();
         for(int i=0;i<types.length;i++){MaterialSwitch toggle=new MaterialSwitch(this);toggle.setText(names[i]);toggle.setTextSize(13);toggle.setTextColor(TEXT);toggle.setChecked(session.points.contains(types[i]));body.addView(toggle);switches.add(toggle);}
         TextInputLayout headers=field(UiText.get(R.string.ui_header_names_comma_or_space_separated_bdbfe),true);headers.getEditText().setText(String.join(", ",session.headers));headers.getEditText().setFilters(new InputFilter[]{new InputFilter.LengthFilter(512)});add(body,headers,12);
         TextInputLayout callback=field(UiText.get(R.string.ui_your_collaborator_callback_url_or_hostname_be6cc),false);callback.getEditText().setText(session.callback);callback.getEditText().setFilters(new InputFilter[]{new InputFilter.LengthFilter(2048)});add(body,callback,12);
@@ -182,7 +193,7 @@ public final class ScannerActivity extends AppCompatActivity {
         }));dialog.show();
     }
     private void render() {
-        boolean busy=session.running;start.setEnabled(!busy&&session.sourceError==null&&(!session.isPost()||session.allowStateful));cancel.setEnabled(busy);limits.setEnabled(!busy);checks.setEnabled(!busy);insertions.setEnabled(!busy);stateful.setEnabled(!busy);seed.setEnabled(!busy);crawl.setEnabled(!busy);active.setEnabled(!busy);
+        boolean busy=session.running;intrusive.setEnabled(!busy);start.setEnabled(!busy&&session.sourceError==null&&(!session.isPost()||session.allowStateful));cancel.setEnabled(busy);limits.setEnabled(!busy);checks.setEnabled(!busy);insertions.setEnabled(!busy);stateful.setEnabled(!busy);seed.setEnabled(!busy);crawl.setEnabled(!busy);active.setEnabled(!busy);
         checks.setText(getResources().getQuantityString(R.plurals.scanner_categories,session.enabled.size(),session.enabled.size()));insertions.setText(getResources().getQuantityString(R.plurals.scanner_inputs,session.points.size(),session.points.size()));
         limits.setText(getString(R.string.scanner_limits,session.maxPages,session.maxRequests,session.concurrency,session.delayMillis));
         progress.setVisibility(busy?View.VISIBLE:View.GONE);export.setEnabled(session.report!=null&&!busy);
@@ -221,8 +232,8 @@ public final class ScannerActivity extends AppCompatActivity {
     }
     private void exportReport() {
         if(session.report==null||session.running)return;
-        new MaterialAlertDialogBuilder(this).setTitle(UiText.get(R.string.ui_export_report_0ddb7)).setItems(new String[]{"JSON","HTML","CSV"},(dialog,index)->{
-            session.exportFormat=index;session.pendingExport=session.report;String extension=index==1?"html":index==2?"csv":"json",mime=index==1?"text/html":index==2?"text/csv":"application/json";
+        new MaterialAlertDialogBuilder(this).setTitle(UiText.get(R.string.ui_export_report_0ddb7)).setItems(new String[]{"JSON","HTML","CSV","XML"},(dialog,index)->{
+            session.exportFormat=index;session.pendingExport=session.report;String extension=index==1?"html":index==2?"csv":index==3?"xml":"json",mime=index==1?"text/html":index==2?"text/csv":index==3?"application/xml":"application/json";
             try{startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(mime).putExtra(Intent.EXTRA_TITLE,"sprig-scan-"+session.report.startedMillis+'.'+extension),EXPORT_REPORT);}
             catch(Exception error){Toast.makeText(this,UiText.get(R.string.ui_cannot_open_document_picker_2a345),Toast.LENGTH_LONG).show();}
         }).show();
@@ -234,7 +245,7 @@ public final class ScannerActivity extends AppCompatActivity {
         ScanReport report=session.pendingExport==null?session.report:session.pendingExport;session.pendingExport=null;int format=session.exportFormat;android.net.Uri uri=data.getData();
         session.submitIo(()->{
             try(OutputStream stream=getContentResolver().openOutputStream(uri,"wt")){
-                if(stream==null)throw new IllegalStateException(UiText.get(R.string.ui_cannot_open_selected_document_d46de));if(format==1)report.writeHtml(stream);else if(format==2)report.writeCsv(stream);else report.writeJson(stream);
+                if(stream==null)throw new IllegalStateException(UiText.get(R.string.ui_cannot_open_selected_document_d46de));if(format==1)report.writeHtml(stream);else if(format==2)report.writeCsv(stream);else if(format==3)report.writeXml(stream);else report.writeJson(stream);
                 main.post(()->{if(!isDestroyed())Toast.makeText(this,UiText.get(R.string.ui_scan_report_exported_c1c15),Toast.LENGTH_SHORT).show();});
             }catch(Exception error){main.post(()->{if(!isDestroyed())Toast.makeText(this,UiText.get(R.string.ui_report_export_failed_4df27),Toast.LENGTH_LONG).show();});}
         });
@@ -277,13 +288,20 @@ public final class ScannerActivity extends AppCompatActivity {
         volatile String error;
         volatile ScanReport report;
         volatile ScanEngine engine;
-        String seedUrl,sourceError;byte[] capturedGetRequest;int maxPages=20,maxRequests=150,concurrency=2,maxPoints=6,maxPerCheck=24,exportFormat;long delayMillis=250;boolean crawl=true,active=true,allowStateful;
+        String seedUrl,sourceError;byte[] capturedGetRequest;int maxPages=20,maxRequests=150,concurrency=2,maxPoints=6,maxPerCheck=24,exportFormat;long delayMillis=250;boolean crawl=true,active=true,allowStateful,intrusive;volatile List<com.ccs.sprig.core.scanner.CustomCheck> custom=Collections.emptyList();
         final Set<String> enabled=new LinkedHashSet<>(CheckRegistry.defaultIds()),headers=new LinkedHashSet<>(Collections.singletonList("X-Sprig-Input"));final Set<ScanConfig.InsertionType> points=EnumSet.of(ScanConfig.InsertionType.QUERY);String callback="";ScanReport pendingExport;
-        public Session(){ }
+        public Session(){ UiWorkQueue.submit(io,()->{try{custom=CustomCheckStore.load();}catch(IOException|RuntimeException ignored){custom=Collections.emptyList();}notifyObserver();},()->{}); }
         void start(){
             if(running||sourceError!=null||(isPost()&&!allowStateful))return;running=true;error=null;report=null;
             ScanConfig config=new ScanConfig(seedUrl,capturedGetRequest);config.maxPages=maxPages;config.maxRequests=maxRequests;config.concurrency=concurrency;config.delayMillis=delayMillis;config.crawl=crawl;config.activeChecks=active;config.allowStatefulTesting=allowStateful;config.maxInsertionPoints=maxPoints;config.maxProbesPerCheck=maxPerCheck;config.enabledChecks.clear();config.enabledChecks.addAll(enabled);config.insertionPoints.clear();config.insertionPoints.addAll(points);config.headerNames.clear();config.headerNames.addAll(headers);config.collaboratorPayload=callback;
-            ScanEngine current=new ScanEngine((url,raw)->SprigApp.get().getProxy().replay(url,raw));engine=current;
+            config.allowIntrusiveChecks=intrusive;config.customChecks.clear();for(com.ccs.sprig.core.scanner.CustomCheck check:custom)if(enabled.contains(check.scanId()))config.customChecks.add(check);
+            boolean oob=false;for(String id:enabled){CheckRegistry.Definition d=CheckRegistry.find(id);if(d!=null&&d.needsOob)oob=true;}for(com.ccs.sprig.core.scanner.CustomCheck check:config.customChecks)if(check.usesOob())oob=true;
+            if(oob){config.oob=CollaboratorActivity.scannerChannel();if(config.oob==null){running=false;error=SprigApp.get().getString(R.string.scanner_oob_needed);notifyObserver();return;}}
+            ScanEngine current=new ScanEngine(new ScanEngine.Transport(){
+                @Override public Exchange send(String url,byte[] raw)throws java.io.IOException{return send(url,raw,java.util.Collections.emptySet());}
+                // Session rules may refresh the captured cookies, but never the ones a check is testing.
+                @Override public Exchange send(String url,byte[] raw,java.util.Set<String> tested)throws java.io.IOException{return SprigApp.get().sendTool(com.ccs.sprig.core.session.SessionRule.Tool.SCANNER,url,raw,"AUTO",false,tested);}
+            });engine=current;
             if(!submitIo(()->{
                 try{report=current.run(config,new ScanEngine.Listener(){@Override public void onProgress(Progress p){report=current.snapshot();notifyObserver();}});}
                 catch(Exception failure){error=failure.getMessage()==null?UiText.get(R.string.ui_scan_failed_944d2):failure.getMessage();}

@@ -30,7 +30,14 @@ import java.util.concurrent.atomic.AtomicInteger;
 /** Explicit-scope audit engine. Extended checks, insertion locations and POST replay require opt-in. */
 public final class ScanEngine {
     /** Transport must return 3xx responses unchanged, without automatically following redirects. */
-    public interface Transport {Exchange send(String url,byte[] rawRequest)throws IOException;}
+    public interface Transport {
+        Exchange send(String url,byte[] rawRequest)throws IOException;
+        /**
+         * Sends a probe whose {@code testedCookies} differ from the captured request on purpose (a payload, a tampered token).
+         * A transport that applies session handling must leave those cookies as they are; the others may be refreshed.
+         */
+        default Exchange send(String url,byte[] rawRequest,Set<String> testedCookies)throws IOException{return send(url,rawRequest);}
+    }
     public interface Listener {
         default void onProgress(Progress progress){ }
         default void onFinding(Finding finding){ }
@@ -84,6 +91,11 @@ public final class ScanEngine {
                 }catch(Exception error){if(!cancelled.get())synchronized(reportLock){if(errors.size()<MAX_ERRORS)errors.add("Worker failed: "+message(error.getCause()==null?error:error.getCause()));}}
                 publish(settings,started,completed,queue.size()+active,"Running",callbacks);
             }
+            if(settings.oob!=null&&settings.oob.markers()>0&&!cancelled.get()){
+                publish(settings,started,completed,0,"Waiting for out-of-band interactions",callbacks);
+                for(Finding finding:settings.oob.collect(settings.oobWaitMillis,cancelled::get))add(finding,callbacks);
+                synchronized(reportLock){for(String error:settings.oob.errors())if(errors.size()<MAX_ERRORS)errors.add(error);}
+            }
             publish(settings,started,completed,0,cancelled.get()?"Cancelled":budgetReached?"Request budget reached":"Completed",callbacks);return snapshot;
         }finally{ExecutorService executor=workers;workers=null;if(executor!=null)executor.shutdownNow();closeActiveTokens();running.set(false);if(config==null)snapshot=null;}
     }
@@ -93,6 +105,7 @@ public final class ScanEngine {
             ScanRequest request=page.uri.equals(config.seed)?config.template:config.template.page(page.uri);
             Exchange baseline=send("",request,config);if(baseline==null)return result;String body=ScanSupport.text(baseline);HtmlModel html=ScanSupport.html(baseline)?new HtmlModel(body):null;
             PassiveChecks.analyze(request,baseline,body,html,config.checks,result.findings);
+            ExtendedChecks.passive(request,baseline,body,config.custom,config.checks,result.findings);
             if(config.crawl){
                 String location=ScanSupport.header(baseline,"location");if(baseline.status>=300&&baseline.status<400&&!location.isEmpty())addLink(result,config,page.uri,location);
                 if(html!=null){URI linkBase=page.uri;try{if(!html.baseHref.isEmpty())linkBase=ScanSupport.canonical(page.uri.resolve(html.baseHref).toString());}catch(Exception ignored){}
@@ -100,10 +113,12 @@ public final class ScanEngine {
             }
             if(config.activeChecks&&baseline.status>=200&&baseline.status<400&&!cancelled.get()){
                 List<ScanRequest.Point> points=request.points(config.insertions,config.headerNames,config.maxInsertionPoints);
-                ActiveChecks.run(request,baseline,body,points,config.checks,config.callback,new ActiveChecks.Sender(){
+                ActiveChecks.Sender sender=new ActiveChecks.Sender(){
                     @Override public Exchange send(String check,ScanRequest probe)throws IOException{return ScanEngine.this.send(check,probe,config);}
                     @Override public boolean cancelled(){return cancelled.get()||budgetReached;}
-                },result.findings);
+                };
+                ActiveChecks.run(request,baseline,body,points,config.checks,config.callback,sender,result.findings);
+                ExtendedChecks.run(request,baseline,body,points,config.checks,config.intrusive,config.oob,config.custom,sender,result.findings);
             }
         }catch(BudgetException ignored){budgetReached=true;}catch(Exception error){if(!cancelled.get())result.errors.add(page.uri+": "+message(error));}
         return result;
@@ -121,7 +136,7 @@ public final class ScanEngine {
         CallCancellation.Token token=new CallCancellation.Token();activeTokens.add(token);if(cancelled.get())token.cancel();
         try(CallCancellation.Scope ignored=CallCancellation.enter(token)){
             CallCancellation.check();requests.incrementAndGet();if(!check.isEmpty())actualChecks.computeIfAbsent(check,key->new AtomicInteger()).incrementAndGet();
-            Exchange response=transport.send(request.uri.toString(),request.raw());
+            Exchange response=transport.send(request.uri.toString(),request.raw(),changedCookies(config.template.header("Cookie"),request.header("Cookie")));
             if(response==null)throw new IOException("Transport returned no exchange");
             if(response.truncated)synchronized(reportLock){if(errors.size()<MAX_ERRORS)errors.add("Incomplete response capture; active differential evidence suppressed: "+request.uri);}
             if(response.error!=null&&!response.error.isEmpty())throw new IOException(response.error);return response;
@@ -135,15 +150,36 @@ public final class ScanEngine {
     }
     private static void addLink(PageResult result,Config config,URI base,String value){if(value==null||value.length()>4096||result.links.size()>=200)return;try{URI link=ScanSupport.canonical(base.resolve(value.trim()).toString());if(ScanSupport.sameOrigin(config.seed,link)&&!ScanSupport.unsafe(link))result.links.add(link);}catch(Exception ignored){}}
     static URI canonical(String value)throws IOException{return ScanSupport.canonical(value);}
+    /** Names of cookies that {@code probe} adds or sets to a value other than {@code base}'s. */
+    static Set<String> changedCookies(String base,String probe){
+        if(probe==null||probe.isEmpty())return Collections.emptySet();
+        Set<String> changed=com.ccs.sprig.core.session.RawEdit.changedCookies(base,probe);
+        return changed.isEmpty()?Collections.emptySet():Collections.unmodifiableSet(changed);
+    }
     private static String message(Throwable error){String text=error.getMessage();return ScanSupport.trim(text==null?error.getClass().getSimpleName():text.replace('\r',' ').replace('\n',' '),300);}
     private static final class Config{
-        final URI seed;final ScanRequest template;final int maxPages,maxRequests,concurrency,maxDepth,maxInsertionPoints,maxProbesPerCheck;final long delayMillis;final boolean crawl,activeChecks;
+        final URI seed;final ScanRequest template;final int maxPages,maxRequests,concurrency,maxDepth,maxInsertionPoints,maxProbesPerCheck;final long delayMillis,oobWaitMillis;final boolean crawl,activeChecks,intrusive;
+        final OobTracker oob;final List<CustomCheck> custom;
         final Set<String> checks,headerNames;final Set<ScanConfig.InsertionType> insertions;final String callback;
         Config(ScanConfig source)throws IOException{
             if(source==null)throw new IOException("Scan configuration required");seed=canonical(source.seedUrl);maxPages=source.maxPages;maxRequests=source.maxRequests;concurrency=source.concurrency;maxDepth=source.maxDepth;delayMillis=source.delayMillis;crawl=source.crawl;activeChecks=source.activeChecks;maxInsertionPoints=source.maxInsertionPoints;maxProbesPerCheck=source.maxProbesPerCheck;
             if(maxPages<1||maxPages>200||maxRequests<1||maxRequests>2000||concurrency<1||concurrency>4||maxDepth<0||maxDepth>8||delayMillis<200||delayMillis>60000||maxInsertionPoints<1||maxInsertionPoints>24||maxProbesPerCheck<1||maxProbesPerCheck>2000)throw new IOException("Use 1–200 pages, 1–2000 requests/check probes, 1–4 workers, depth 0–8, 1–24 insertion points and delay 200–60000 ms");
             if(ScanSupport.unsafe(seed))throw new IOException("The selected URL resembles a state-changing action; choose a read-only test endpoint");
-            checks=Collections.unmodifiableSet(new LinkedHashSet<>(source.enabledChecks));for(String id:checks)if(!CheckRegistry.known(id))throw new IOException("Unknown scanner check: "+id);
+            intrusive=source.allowIntrusiveChecks;oobWaitMillis=source.oobWaitMillis;
+            if(oobWaitMillis<5000||oobWaitMillis>120000)throw new IOException("Out-of-band wait must be 5–120 seconds");
+            if(source.customChecks.size()>CustomCheck.MAX_CHECKS)throw new IOException("Use at most "+CustomCheck.MAX_CHECKS+" custom checks");
+            Map<String,CustomCheck> customById=new java.util.LinkedHashMap<>();for(CustomCheck check:source.customChecks){if(check==null||customById.put(check.scanId(),check)!=null)throw new IOException("Duplicate custom check");}
+            checks=Collections.unmodifiableSet(new LinkedHashSet<>(source.enabledChecks));boolean needsOob=false;List<CustomCheck> selected=new ArrayList<>();
+            for(String id:checks){
+                CustomCheck customCheck=customById.get(id);
+                if(customCheck!=null){selected.add(customCheck);if(customCheck.intrusive&&!intrusive)throw new IOException("Custom check "+customCheck.id+" is marked intrusive; allow intrusive checks first");needsOob|=customCheck.usesOob();continue;}
+                CheckRegistry.Definition definition=CheckRegistry.find(id);if(definition==null)throw new IOException("Unknown scanner check: "+id);
+                if(definition.intrusive&&!intrusive)throw new IOException("Check "+id+" is intrusive; allow intrusive checks first");
+                needsOob|=definition.needsOob;
+            }
+            custom=Collections.unmodifiableList(selected);
+            if(needsOob&&source.oob==null)throw new IOException("Out-of-band checks need an active session on your own Collaborator server");
+            oob=needsOob?new OobTracker(source.oob):null;
             insertions=source.insertionPoints.isEmpty()?Collections.emptySet():Collections.unmodifiableSet(EnumSet.copyOf(source.insertionPoints));
             headerNames=Collections.unmodifiableSet(new LinkedHashSet<>(source.headerNames));if(headerNames.size()>8)throw new IOException("Use at most eight explicit header insertion names");for(String name:headerNames)if(ScanRequest.forbiddenHeader(name))throw new IOException("Unsupported or sensitive header insertion: "+name);
             template=ScanRequest.captured(seed,source.capturedRequest,source.allowStatefulTesting);

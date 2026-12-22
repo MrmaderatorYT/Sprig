@@ -8,6 +8,7 @@ Java/Material3 UI, English and Ukrainian strings. No new dependencies. Implement
 - Request history stores up to eight unique snapshots, on explicit Save revision and before Send. Selecting a revision restores only the request; it does not send it. Revisions are newest first and older revisions are evicted within the memory budget.
 - Responses belong to their originating tab even if another tab becomes selected during the request. The response view retains at most 256 KiB with an explicit truncation marker. Search is literal, case-sensitive, at most 200 query characters and 1,000 highlighted matches.
 - Process-local workspace has a 12 MiB text accounting limit (two bytes per character), 1 MiB characters/request and 8,192 characters/URL. Requests and responses never enter saved-state Bundle or transfer Intents. The active request must fit before changing tabs. This accounting excludes Java object overhead and is not a heap benchmark.
+- Keep edited Host, Raw mode and Send group in parallel are described in [RAW_REPEATER.md](RAW_REPEATER.md). The two switches are process-local, visible on the Repeater page and off after a process restart.
 - No network job is restored automatically. Explicit project save/open supports tab names, bookmark stars, targets, protocols and request drafts; history revisions and response bodies are not project draft data.
 
 ## HTTP history

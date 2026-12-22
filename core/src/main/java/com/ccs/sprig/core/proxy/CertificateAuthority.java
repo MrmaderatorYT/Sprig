@@ -137,6 +137,36 @@ public final class CertificateAuthority {
         } catch (Exception e) { throw new IllegalStateException(e); }
     }
 
+    /**
+     * Strict check used by the in-app browser before it accepts an interception certificate: the leaf must be
+     * a currently valid, non-CA certificate signed by this device's own root key and name exactly {@code host}.
+     * A certificate from any other issuer, including one that merely copies this CA's subject name, is refused.
+     */
+    public boolean issuedFor(X509Certificate leaf, String host) {
+        if (leaf == null || host == null) return false;
+        try {
+            String expected = normalizeHost(host);
+            leaf.checkValidity();
+            if (leaf.getBasicConstraints() != -1) return false;
+            if (!leaf.getIssuerX500Principal().equals(root.getSubjectX500Principal())) return false;
+            leaf.verify(root.getPublicKey());
+            java.util.Collection<java.util.List<?>> names = leaf.getSubjectAlternativeNames();
+            if (names == null) return false;
+            boolean ip = isIp(expected);
+            for (java.util.List<?> name : names) {
+                if (name.size() < 2 || !(name.get(0) instanceof Integer) || !(name.get(1) instanceof String)) continue;
+                int type = (Integer) name.get(0);
+                String value = (String) name.get(1);
+                if (!ip && type == 2 && value.equalsIgnoreCase(expected)) return true;
+                // Both sides are IP literals here, so parsing never triggers a DNS lookup.
+                if (ip && type == 7 && java.net.InetAddress.getByName(value).equals(java.net.InetAddress.getByName(expected))) return true;
+            }
+            return false;
+        } catch (Exception invalid) {
+            return false;
+        }
+    }
+
     public synchronized SSLContext serverContext(String host) throws Exception {
         host = normalizeHost(host);
         SSLContext cached = contexts.get(host);

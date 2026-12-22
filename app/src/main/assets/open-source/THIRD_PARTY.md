@@ -11,6 +11,8 @@ All Sprig application and server source is Java. Android's platform runtime and 
 | Bouncy Castle | 1.80.2 | MIT-style Bouncy Castle license | Local CA certificates |
 | Gson | 2.13.2 | Apache-2.0 | Scanner structured JSON and OAST JSON boundary |
 | RE2J | 1.8 | BSD-3-Clause | Bounded, non-backtracking Intruder grep/extract |
+| Brotli decoder (`org.brotli:dec`) | 0.1.2 | MIT | Pure Java, decode-only view of `br` bodies for inspection and match/replace |
+| AndroidX WebKit | 1.14.0 | Apache-2.0 | `ProxyController` for the in-app inspection browser; brings `org.jspecify:jspecify` 1.0.0 (Apache-2.0, annotations only) |
 | Material Components Android | 1.13.0 | Apache-2.0 | Material 3 views |
 | AndroidX | Versions resolved by Gradle | Apache-2.0 | Android application components |
 | desugar_jdk_libs | 2.1.5 | See library notices | Java API compatibility on Android |
@@ -51,3 +53,11 @@ The audited release dependency graph is recorded in docs/privacy/; no advertisin
 ## Netty release reflection names (2026-11-28)
 
 Netty 4.1.139.Final registers stack exclusions via `ResourceLeakDetector.addExclusions`, which checks declared method names at class initialization. On the physical Pixel 7a the R8 build renamed `AbstractByteBufAllocator.toLeakAwareBuffer` and crashed while initializing the HTTP/2 HPACK buffer path. The normal application shrinker rules now preserve only exclusion-target methods: `AbstractByteBufAllocator.toLeakAwareBuffer`, `AdvancedLeakAwareByteBuf.touch` / `recordLeakNonRefCountingOperation`, and `ReferenceCountUtil.touch`. These call sites and exact names were checked against the resolved Netty class bytecode. Leak detection remains enabled and Netty classes are otherwise still eligible for shrinking/obfuscation. This changes packaging rules, not Netty sources, dependencies or licenses. See the current device verification report for retry results.
+
+## Brotli decoder and AndroidX WebKit (unreleased, after 0.2 Preview)
+
+`org.brotli:dec` 0.1.2 is the unmodified Maven Central artifact of Google's Java Brotli decoder (about 98 KB, no native code, no reflection or resources; its dictionary is compiled into the classes, so no R8 keep rule is needed). Sprig only decodes with it. License text: `third-party/BROTLI-LICENSE.txt` and the APK notices. Source: [google/brotli](https://github.com/google/brotli).
+
+`androidx.webkit:webkit` 1.14.0 is the unmodified Google Maven artifact. It is a thin client for the Android System WebView already installed on the device; no browser engine is bundled in the APK. The WebView implementation itself is a separately updated system component and is not part of Sprig.
+
+`./gradlew dependencyInventory` writes the resolved runtime coordinates of the app release and the Collaborator server to `build/reports/dependency-inventory.json`. It is an inventory of coordinates, not a complete SBOM with hashes and licenses.

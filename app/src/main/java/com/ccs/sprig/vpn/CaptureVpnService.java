@@ -44,6 +44,8 @@ public final class CaptureVpnService extends VpnService {
     public static final String ACTION_STOP="com.ccs.sprig.vpn.STOP";
     public static final String ACTION_STATE="com.ccs.sprig.vpn.STATE";
     private static final String CHANNEL="capture";
+    /** The loopback proxy is shared with the in-app browser; capture releases only its own hold. */
+    private static final String PROXY_OWNER="vpn";
     private static final int NOTIFICATION_ID=11;
     private static final Object CAPTURE_LOCK=new Object();
     private static volatile CaptureVpnService current;
@@ -167,7 +169,7 @@ public final class CaptureVpnService extends VpnService {
     private static String message(Exception failure){return failure.getMessage()==null?failure.getClass().getSimpleName():failure.getMessage();}
     private void checkStarting(long command)throws java.io.InterruptedIOException{if(command!=generation.get()||!desiredStart)throw new java.io.InterruptedIOException(UiText.get(R.string.ui_capture_startup_superseded_659ca));}
     private CaptureHandle createCapture(long command,TunEngine.Listener fatalListener)throws Exception{
-            SprigApp app=SprigApp.get();SharedPreferences preferences=app.getPreferences();ProxyServer proxy=app.getProxy();proxy.start(0);checkStarting(command);
+            SprigApp app=SprigApp.get();SharedPreferences preferences=app.getPreferences();ProxyServer proxy=app.acquireProxy(PROXY_OWNER);checkStarting(command);
             Intent configure=new Intent(this,MainActivity.class);
             PendingIntent configureIntent=PendingIntent.getActivity(this,0,configure,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
             Builder builder=new Builder().setSession(UiText.get(R.string.ui_sprig_local_inspection_5c7c0))
@@ -217,7 +219,7 @@ public final class CaptureVpnService extends VpnService {
             stopping.close();
         }
         if(descriptor!=null){try{descriptor.close();}catch(Exception ignored){}descriptor=null;}
-        SprigApp app=SprigApp.get();if(owner&&app!=null){app.getInterceptor().cancelAll();app.getProxy().stop();}
+        SprigApp app=SprigApp.get();if(owner&&app!=null){app.getInterceptor().cancelAll();app.releaseProxy(PROXY_OWNER);}
         if(owner)current=null;
         if(removeNotification)synchronized(commandLock){if(command==generation.get()&&(owner||current==null))stopForeground(STOP_FOREGROUND_REMOVE);}
         notifyState();

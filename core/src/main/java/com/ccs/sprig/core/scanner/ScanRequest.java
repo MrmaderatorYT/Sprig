@@ -72,8 +72,37 @@ final class ScanRequest {
             try{JsonElement json=JsonParser.parseString(new String(body,StandardCharsets.UTF_8));jsonPoints(json,new ArrayList<>(),result,max,0,new int[]{0});}
             catch(RuntimeException|StackOverflowError error){throw new IOException("Captured JSON is invalid or too deeply nested",error);}
         }
+        if(method.equals("POST")&&types.contains(ScanConfig.InsertionType.XML)&&xmlBody())xmlPoints(result,max);
+        if(types.contains(ScanConfig.InsertionType.COOKIE))cookiePoints(result,max);
+        if(types.contains(ScanConfig.InsertionType.PATH))pathPoints(result,max);
         return result;
     }
+    boolean xmlBody(){
+        if(body.length==0||body.length>64*1024)return false;String type=header("Content-Type").toLowerCase(Locale.ROOT);
+        if(type.contains("xml"))return true;String text=new String(body,StandardCharsets.UTF_8).trim();return text.startsWith("<?xml")||(text.startsWith("<")&&!type.contains("html")&&!type.startsWith("application/x-www-form-urlencoded")&&!type.startsWith("application/json"));
+    }
+    private static final java.util.regex.Pattern XML_TEXT=java.util.regex.Pattern.compile(">([^<>]{1,4096})<");
+    private void xmlPoints(List<Point> result,int max){
+        String text=new String(body,StandardCharsets.UTF_8);java.util.regex.Matcher m=XML_TEXT.matcher(text);int found=0;
+        while(m.find()&&result.size()<max&&found<64){
+            String value=m.group(1);if(value.trim().isEmpty()||value.contains("]]")||value.startsWith("!"))continue;
+            int open=text.lastIndexOf('<',m.start());if(open<0)continue;int n=open+1;while(n<text.length()&&(Character.isLetterOrDigit(text.charAt(n))||text.charAt(n)==':'||text.charAt(n)=='-'||text.charAt(n)=='_'||text.charAt(n)=='.'))n++;
+            String tag=text.substring(open+1,n);if(tag.isEmpty()||ScanSupport.secretParameter(tag))continue;found++;
+            result.add(new Point(this,ScanConfig.InsertionType.XML,tag,xmlUnescape(value),m.start(1),m.end(1),null));
+        }
+    }
+    private void cookiePoints(List<Point> result,int max){
+        String cookie=header("Cookie");if(cookie.isEmpty())return;String[] pairs=cookie.split(";",-1);Set<String> names=new HashSet<>();
+        for(int i=0;i<pairs.length&&result.size()<max;i++){int eq=pairs[i].indexOf('=');if(eq<=0)continue;String name=pairs[i].substring(0,eq).trim(),value=decode(pairs[i].substring(eq+1).trim());
+            if(name.isEmpty()||name.length()>128||value.length()>4096||ScanSupport.secretParameter(name)||!names.add(name))continue;result.add(new Point(this,ScanConfig.InsertionType.COOKIE,name,value,i,null));}
+    }
+    private void pathPoints(List<Point> result,int max){
+        String path=uri.getRawPath();if(path==null||path.length()<2)return;String[] segments=path.split("/",-1);
+        for(int i=1;i<segments.length&&result.size()<max;i++){if(segments[i].isEmpty()||segments[i].length()>128)continue;String value=decode(segments[i]);if(ScanSupport.secretParameter(value))continue;result.add(new Point(this,ScanConfig.InsertionType.PATH,"segment "+i,value,i,null));}
+    }
+    static String xmlEscape(String value){StringBuilder out=new StringBuilder(value.length()+16);for(int i=0;i<value.length();i++){char c=value.charAt(i);switch(c){case '&':out.append("&amp;");break;case '<':out.append("&lt;");break;case '>':out.append("&gt;");break;default:out.append(c);}}return out.toString();}
+    static String xmlUnescape(String value){return value.replace("&lt;","<").replace("&gt;",">").replace("&quot;","\"").replace("&apos;","'").replace("&amp;","&");}
+    ScanRequest withBody(byte[] replacement){return new ScanRequest(uri,method,headers,replacement);}
     private void pairs(List<Point> result,String raw,ScanConfig.InsertionType type,int max){
         if(raw==null||raw.isEmpty())return;Set<String> names=new HashSet<>();String[] pairs=raw.split("&",-1);
         for(int i=0;i<pairs.length&&result.size()<max;i++){int eq=pairs[i].indexOf('=');String name=decode(eq<0?pairs[i]:pairs[i].substring(0,eq)),value=decode(eq<0?"":pairs[i].substring(eq+1));if(!name.isEmpty()&&name.length()<=128&&value.length()<=4096&&!ScanSupport.secretParameter(name)&&names.add(name))result.add(new Point(this,type,name,value,i,null));}
@@ -90,20 +119,41 @@ final class ScanRequest {
     private static String decode(String value){try{return URLDecoder.decode(value,"UTF-8");}catch(Exception ignored){return value;}}
     private static String encoded(String value)throws IOException{return URLEncoder.encode(value,"UTF-8");}
     static final class Point {
-        final ScanRequest base;final ScanConfig.InsertionType type;final String name,value;final int index;final List<Object> path;
-        Point(ScanRequest base,ScanConfig.InsertionType type,String name,String value,int index,List<Object> path){this.base=base;this.type=type;this.name=name;this.value=value;this.index=index;this.path=path==null?null:new ArrayList<>(path);}
+        final ScanRequest base;final ScanConfig.InsertionType type;final String name,value;final int index,end;final List<Object> path;
+        Point(ScanRequest base,ScanConfig.InsertionType type,String name,String value,int index,List<Object> path){this(base,type,name,value,index,-1,path);}
+        Point(ScanRequest base,ScanConfig.InsertionType type,String name,String value,int index,int end,List<Object> path){this.base=base;this.type=type;this.name=name;this.value=value;this.index=index;this.end=end;this.path=path==null?null:new ArrayList<>(path);}
         String label(){return type.name().toLowerCase(Locale.ROOT)+':'+name;}
         ScanRequest mutate(String value)throws IOException{
+            if(type==ScanConfig.InsertionType.JSON)return mutateJson(new JsonPrimitive(value));
             if(type==ScanConfig.InsertionType.HEADER)return base.header(name,value);
-            if(type==ScanConfig.InsertionType.JSON){
-                JsonElement root=JsonParser.parseString(new String(base.body,StandardCharsets.UTF_8));JsonElement cursor=root;
-                for(int i=0;i<path.size()-1;i++){Object part=path.get(i);cursor=part instanceof Integer?cursor.getAsJsonArray().get((Integer)part):cursor.getAsJsonObject().get((String)part);}
-                JsonPrimitive replacement=new JsonPrimitive(value);
-                if(path.isEmpty())root=replacement;else{Object last=path.get(path.size()-1);if(last instanceof Integer)cursor.getAsJsonArray().set((Integer)last,replacement);else cursor.getAsJsonObject().add((String)last,replacement);}
-                return new ScanRequest(base.uri,base.method,base.headers,root.toString().getBytes(StandardCharsets.UTF_8));
+            if(type==ScanConfig.InsertionType.XML){String text=new String(base.body,StandardCharsets.UTF_8);return base.withBody((text.substring(0,index)+xmlEscape(value)+text.substring(end)).getBytes(StandardCharsets.UTF_8));}
+            if(type==ScanConfig.InsertionType.COOKIE){
+                String[] pairs=base.header("Cookie").split(";",-1);int eq=pairs[index].indexOf('=');String lead=pairs[index].startsWith(" ")?" ":"";
+                pairs[index]=lead+pairs[index].substring(0,eq).trim()+'='+encoded(value);return base.header("Cookie",String.join(";",pairs));
             }
+            if(type==ScanConfig.InsertionType.PATH){
+                String[] segments=base.uri.getRawPath().split("/",-1);segments[index]=encoded(value).replace("+","%20");
+                URI uri=ScanSupport.canonical(base.uri.getScheme()+"://"+base.uri.getRawAuthority()+String.join("/",segments)+(base.uri.getRawQuery()==null?"":"?"+base.uri.getRawQuery()));
+                return new ScanRequest(uri,base.method,base.headers,base.body);
+            }
+            return pair(name,value,false);
+        }
+        /** Query and form points only: replace both name and value, for example name[$ne]=x. */
+        ScanRequest mutateRenamed(String newName,String value)throws IOException{
+            if(type!=ScanConfig.InsertionType.QUERY&&type!=ScanConfig.InsertionType.FORM)throw new IOException("Renaming is supported for query and form parameters");
+            return pair(newName,value,true);
+        }
+        ScanRequest mutateJson(JsonElement replacement)throws IOException{
+            if(type!=ScanConfig.InsertionType.JSON)throw new IOException("JSON replacement requires a JSON point");
+            JsonElement root=JsonParser.parseString(new String(base.body,StandardCharsets.UTF_8));JsonElement cursor=root;
+            for(int i=0;i<path.size()-1;i++){Object part=path.get(i);cursor=part instanceof Integer?cursor.getAsJsonArray().get((Integer)part):cursor.getAsJsonObject().get((String)part);}
+            if(path.isEmpty())root=replacement;else{Object last=path.get(path.size()-1);if(last instanceof Integer)cursor.getAsJsonArray().set((Integer)last,replacement);else cursor.getAsJsonObject().add((String)last,replacement);}
+            return new ScanRequest(base.uri,base.method,base.headers,root.toString().getBytes(StandardCharsets.UTF_8));
+        }
+        private ScanRequest pair(String newName,String value,boolean rename)throws IOException{
             String raw=type==ScanConfig.InsertionType.QUERY?base.uri.getRawQuery():new String(base.body,StandardCharsets.UTF_8);
-            String[] pairs=raw.split("&",-1);int eq=pairs[index].indexOf('=');pairs[index]=(eq<0?pairs[index]:pairs[index].substring(0,eq))+'='+encoded(value);
+            String[] pairs=raw.split("&",-1);int eq=pairs[index].indexOf('=');
+            pairs[index]=(rename?encoded(newName):eq<0?pairs[index]:pairs[index].substring(0,eq))+'='+encoded(value);
             String updated=String.join("&",pairs);
             if(type==ScanConfig.InsertionType.FORM)return new ScanRequest(base.uri,base.method,base.headers,updated.getBytes(StandardCharsets.UTF_8));
             URI uri=ScanSupport.canonical(base.uri.getScheme()+"://"+base.uri.getRawAuthority()+base.uri.getRawPath()+'?'+updated);

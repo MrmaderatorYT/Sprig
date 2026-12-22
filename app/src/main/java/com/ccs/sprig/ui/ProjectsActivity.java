@@ -57,7 +57,7 @@ public class ProjectsActivity extends AppCompatActivity {
     @Override protected void onStart(){super.onStart();model.observer=()->main.post(()->{if(!isDestroyed()&&!isFinishing())render();});render();model.refresh();}
     @Override protected void onStop(){model.observer=null;super.onStop();}
     @Override protected void onDestroy(){main.removeCallbacksAndMessages(null);super.onDestroy();}
-    private void render(){adapter.rows=model.rows;adapter.notifyDataSetChanged();status.setText(model.busy?getString(R.string.projects_busy):model.rows.isEmpty()?getString(R.string.projects_empty):"");if(model.error!=null){String error=model.error;model.error=null;new MaterialAlertDialogBuilder(this).setTitle(R.string.projects_error).setMessage(error).setPositiveButton(android.R.string.ok,null).show();}if(model.message!=0){Toast.makeText(this,model.message,Toast.LENGTH_LONG).show();model.message=0;}}
+    private void render(){adapter.rows=model.rows;adapter.notifyDataSetChanged();status.setText(model.busy?getString(R.string.projects_busy):model.rows.isEmpty()?getString(R.string.projects_empty):"");if(model.error!=null){String error=model.error;model.error=null;new MaterialAlertDialogBuilder(this).setTitle(R.string.projects_error).setMessage(error).setPositiveButton(android.R.string.ok,null).show();}if(model.message!=0){Toast.makeText(this,model.message,Toast.LENGTH_LONG).show();model.message=0;}if(model.journalStats!=null&&!model.busy){com.ccs.sprig.projects.ProjectJournal.Stats stats=model.journalStats;model.journalStats=null;showJournal(model.journalId,model.journalName,stats);}}
     private void name(ProjectRepository.Info row){
         TextInputLayout box=new TextInputLayout(this);box.setHint(getString(R.string.projects_name));TextInputEditText input=new TextInputEditText(this);input.setSingleLine(true);input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(80)});box.addView(input);if(row!=null)input.setText(row.name);
         androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this).setTitle(row==null?R.string.projects_new:R.string.projects_rename).setView(box).setNegativeButton(android.R.string.cancel,null).setPositiveButton(android.R.string.ok,null).create();
@@ -66,14 +66,34 @@ public class ProjectsActivity extends AppCompatActivity {
     private void actions(ProjectRepository.Info row){
         if(!row.readable){new MaterialAlertDialogBuilder(this).setTitle(R.string.projects_unreadable).setMessage(R.string.projects_unreadable_detail).setNegativeButton(android.R.string.cancel,null).setPositiveButton(R.string.projects_delete,(d,w)->confirm(R.string.projects_confirm_delete,()->model.run(()->model.repository.delete(row.id),0))).show();return;}
 
-        String[] labels={getString(R.string.projects_open),getString(R.string.projects_overwrite),getString(R.string.projects_rename),getString(row.archived?R.string.projects_unarchive:R.string.projects_archive),getString(R.string.projects_delete)};
+        com.ccs.sprig.projects.ProjectJournal.Writer recording=SprigApp.get().activeJournal();boolean here=recording!=null&&recording.projectId().equals(row.id);
+        String[] labels={getString(R.string.projects_open),getString(R.string.projects_overwrite),getString(R.string.projects_rename),getString(row.archived?R.string.projects_unarchive:R.string.projects_archive),getString(R.string.projects_delete),getString(here?R.string.journal_stop:R.string.journal_record),getString(R.string.journal_browse)};
         new MaterialAlertDialogBuilder(this).setTitle(row.name).setItems(labels,(d,which)->{
+            if(which==5){if(here)model.stopJournal();else confirm(R.string.journal_confirm_record,()->model.startJournal(row.id));return;}
+            if(which==6){model.journalStats(row.id,row.name);return;}
             if(which==0){if(CaptureVpnService.isRunning()){Toast.makeText(this,R.string.projects_stop_first,Toast.LENGTH_LONG).show();return;}confirm(R.string.projects_confirm_open,()->model.open(row.id));}
             else if(which==1)confirm(R.string.projects_confirm_overwrite,()->{List<ProjectSnapshot.Draft> drafts=MainActivity.snapshotProjectDrafts();model.run(()->model.repository.save(new ProjectSnapshot(row.id,row.name,row.archived,System.currentTimeMillis(),SprigApp.get().getStore().snapshot(),drafts)),R.string.projects_saved);});
             else if(which==2)name(row);
             else if(which==3)model.run(()->model.repository.archive(row.id,!row.archived),0);
             else confirm(R.string.projects_confirm_delete,()->model.run(()->model.repository.delete(row.id),0));
         }).show();
+    }
+    private void showJournal(String id,String name,com.ccs.sprig.projects.ProjectJournal.Stats stats){
+        String text=getString(R.string.journal_stats,stats.records,stats.segments,android.text.format.Formatter.formatShortFileSize(this,stats.bytes))+(stats.interruptedRecords>0?"\n"+getString(R.string.journal_interrupted):"");
+        com.ccs.sprig.projects.ProjectJournal.Writer recording=SprigApp.get().activeJournal();
+        if(recording!=null&&recording.projectId().equals(id))text+="\n\n"+getString(R.string.journal_recording,recording.written(),recording.dropped())+(recording.error()==null?"":"\n"+recording.error());
+        int pages=(stats.records+com.ccs.sprig.projects.ProjectJournal.PAGE-1)/com.ccs.sprig.projects.ProjectJournal.PAGE;
+        MaterialAlertDialogBuilder builder=new MaterialAlertDialogBuilder(this).setTitle(name).setMessage(text).setPositiveButton(R.string.common_close,null);
+        if(pages>0)builder.setNeutralButton(R.string.journal_load_page,(d,w)->choosePage(id,pages));
+        builder.show();
+    }
+    private void choosePage(String id,int pages){
+        int shown=Math.min(pages,500);String[] labels=new String[shown];int size=com.ccs.sprig.projects.ProjectJournal.PAGE;
+        for(int i=0;i<shown;i++){int page=pages-1-i;labels[i]=getString(R.string.journal_page,page*size+1,(page+1)*size);}
+        new MaterialAlertDialogBuilder(this).setTitle(R.string.journal_load_page).setItems(labels,(d,which)->{
+            if(CaptureVpnService.isRunning()){Toast.makeText(this,R.string.projects_stop_first,Toast.LENGTH_LONG).show();return;}
+            int page=pages-1-which;confirm(R.string.journal_confirm_load,()->model.loadPage(id,page*size));
+        }).setNegativeButton(R.string.common_cancel,null).show();
     }
     private void confirm(int message,Runnable action){new MaterialAlertDialogBuilder(this).setMessage(message).setNegativeButton(android.R.string.cancel,null).setPositiveButton(android.R.string.ok,(d,w)->action.run()).show();}
     private MaterialButton button(String value){MaterialButton b=new MaterialButton(this);b.setText(value);return b;}
@@ -101,6 +121,11 @@ public class ProjectsActivity extends AppCompatActivity {
             UiWorkQueue.submit(work,()->{try{task.perform();rows=repository.list();message=success;}catch(Exception e){error=e.getMessage()==null?e.getClass().getSimpleName():e.getMessage();}finally{busy=false;notifyObserver();}},()->{busy=false;message=R.string.projects_busy;notifyObserver();});
         }
         void notifyObserver(){Runnable r=observer;if(r!=null)r.run();}
+        volatile String journalId,journalName;volatile com.ccs.sprig.projects.ProjectJournal.Stats journalStats;
+        void startJournal(String id){run(()->{com.ccs.sprig.projects.ProjectJournal.Writer writer=repository.journal(id).openWriter();com.ccs.sprig.projects.ProjectJournal.Writer previous=SprigApp.get().startJournal(writer);if(previous!=null)previous.close();},R.string.journal_started);}
+        void stopJournal(){run(()->{com.ccs.sprig.projects.ProjectJournal.Writer previous=SprigApp.get().stopJournal();if(previous!=null)previous.close();},R.string.journal_stopped);}
+        void journalStats(String id,String name){run(()->{journalStats=repository.journal(id).stats();journalId=id;journalName=name;},0);}
+        void loadPage(String id,int offset){run(()->{List<com.ccs.sprig.core.model.Exchange> page=repository.journal(id).page(offset,com.ccs.sprig.projects.ProjectJournal.PAGE);if(CaptureVpnService.isRunning())throw new java.io.IOException(getApplication().getString(R.string.projects_stop_first));List<com.ccs.sprig.core.model.Exchange> newestFirst=new ArrayList<>(page);Collections.reverse(newestFirst);SprigApp.get().getStore().replaceSnapshot(newestFirst);},R.string.journal_loaded);}
         @Override protected void onCleared(){observer=null;work.shutdownNow();main.removeCallbacksAndMessages(null);}
     }
 }

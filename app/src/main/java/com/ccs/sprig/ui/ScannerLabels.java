@@ -21,6 +21,20 @@ final class ScannerLabels {
             case "csrf": return UiText.get(R.string.check_csrf_title);
             case "dom": return UiText.get(R.string.check_dom_title);
             case "oast": return UiText.get(R.string.check_oast_title);
+            case "template-error": return UiText.get(R.string.check_template_error_title);
+            case "xss-context": return UiText.get(R.string.check_xss_context_title);
+            case "nosql": return UiText.get(R.string.check_nosql_title);
+            case "xpath": return UiText.get(R.string.check_xpath_title);
+            case "ldap": return UiText.get(R.string.check_ldap_title);
+            case "xxe": return UiText.get(R.string.check_xxe_title);
+            case "deserialization": return UiText.get(R.string.check_deserialization_title);
+            case "jwt": return UiText.get(R.string.check_jwt_title);
+            case "graphql": return UiText.get(R.string.check_graphql_title);
+            case "path-traversal": return UiText.get(R.string.check_path_traversal_title);
+            case "os-command": return UiText.get(R.string.check_os_command_title);
+            case "xxe-file": return UiText.get(R.string.check_xxe_file_title);
+            case "oob-interaction": return UiText.get(R.string.check_oob_interaction_title);
+            case "oob-intrusive": return UiText.get(R.string.check_oob_intrusive_title);
             default: return check.title;
         }
     }
@@ -42,6 +56,20 @@ final class ScannerLabels {
             case "csrf": return UiText.get(R.string.check_csrf_description);
             case "dom": return UiText.get(R.string.check_dom_description);
             case "oast": return UiText.get(R.string.check_oast_description);
+            case "template-error": return UiText.get(R.string.check_template_error_description);
+            case "xss-context": return UiText.get(R.string.check_xss_context_description);
+            case "nosql": return UiText.get(R.string.check_nosql_description);
+            case "xpath": return UiText.get(R.string.check_xpath_description);
+            case "ldap": return UiText.get(R.string.check_ldap_description);
+            case "xxe": return UiText.get(R.string.check_xxe_description);
+            case "deserialization": return UiText.get(R.string.check_deserialization_description);
+            case "jwt": return UiText.get(R.string.check_jwt_description);
+            case "graphql": return UiText.get(R.string.check_graphql_description);
+            case "path-traversal": return UiText.get(R.string.check_path_traversal_description);
+            case "os-command": return UiText.get(R.string.check_os_command_description);
+            case "xxe-file": return UiText.get(R.string.check_xxe_file_description);
+            case "oob-interaction": return UiText.get(R.string.check_oob_interaction_description);
+            case "oob-intrusive": return UiText.get(R.string.check_oob_intrusive_description);
             default: return check.description;
         }
     }

@@ -32,8 +32,10 @@ public final class IntruderResult {
         responseTruncated=resLength>responseEvidence.length||exchange!=null&&exchange.truncated;
         evidenceTruncated=requestTruncated||responseTruncated;
         int max=64*1024;byte[] head=(exchange==null?"":safe(exchange.responseHeaders)).getBytes(StandardCharsets.ISO_8859_1);
-        byte[] inspected=evidence(new String(head,StandardCharsets.ISO_8859_1),resBody,max);
-        String response=new String(inspected,StandardCharsets.ISO_8859_1);grepTruncated=head.length+resBody.length>max||exchange!=null&&exchange.truncated;
+        // Grep/extract see the decoded representation of gzip/deflate/Brotli responses; evidence keeps wire bytes.
+        com.ccs.sprig.core.codec.ContentDecoder.Result view=com.ccs.sprig.core.codec.ContentDecoder.decodeMessage(exchange==null?"":safe(exchange.responseHeaders),resBody,max);
+        byte[] inspected=evidence(new String(head,StandardCharsets.ISO_8859_1),view.body,max);
+        String response=new String(inspected,StandardCharsets.ISO_8859_1);grepTruncated=head.length+view.body.length>max||!view.complete||exchange!=null&&exchange.truncated;
         boolean any=false;for(String literal:config.grepMatches)if(response.contains(literal)){any=true;break;}matched=any;
         String extracted="";
         if(config.extractPattern!=null){com.google.re2j.Matcher matcher=config.extractPattern.matcher(response);if(matcher.find())extracted=matcher.groupCount()>0?matcher.group(1):matcher.group();}

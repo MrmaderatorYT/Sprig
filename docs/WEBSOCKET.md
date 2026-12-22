@@ -33,9 +33,16 @@ Compression is explicitly negotiated away: `Sec-WebSocket-Extensions` offers are
 - Stopping capture closes hub-owned sessions before generic socket cleanup, cancels pending holds and releases session slots. Closing one session does not close another session or an unrelated HTTP request.
 - History and connection-header drafts are not automatically exported or persisted as session files. Captured traffic may contain credentials.
 
+## Compression, rules and interception filter (0.3 Preview)
+
+- `permessage-deflate` (RFC 7692) on both legs with the platform Deflater/Inflater. The proxy offers plain `permessage-deflate` to the origin and answers the browser only when the origin agreed; offers or answers with `server_max_window_bits` other than 15 toward the browser, or with `client_max_window_bits` in an answer, are declined. Messages are inflated (1 MiB limit, close 1009 above it) for history, rules and interception, then deflated again; RSV1 is accepted only on the first frame of a data message on a negotiated leg.
+- Up to 50 text rewrite rules per direction (literal or RE2). Binary messages are not rewritten; a replacement that cannot be applied skips the rule. History marks rewritten messages *Rewritten*.
+- Interception filter: direction and RE2 expression; while holding is on, only matching messages are held, others pass.
+- Checked by `PerMessageDeflateTest` (RFC 7692 example vectors, both directions with context takeover, a 4 MiB bomb, strict negotiation), `WebSocketDeflateProxyTest` (end to end through the proxy with an independent frame codec) and `WebSocketRulesTest`. Not checked with real browsers or devices.
+
 ## Explicit limits
 
-RFC 8441 extended CONNECT over HTTP/2 and RFC 9220 WebSockets over HTTP/3 are not implemented. Traditional HTTP/1 upgrades use ALPN `http/1.1` to the origin. There is no permessage-deflate support, unlimited message streaming, or cross-session replay of truncated captures. Client TLS certificates and pinning bypass remain outside the current transport support.
+RFC 8441 extended CONNECT over HTTP/2 and RFC 9220 WebSockets over HTTP/3 are not implemented. Traditional HTTP/1 upgrades use ALPN `http/1.1` to the origin. There is no unlimited message streaming, or cross-session replay of truncated captures. Client TLS certificates and pinning bypass remain outside the current transport support.
 
 ## Validation
 

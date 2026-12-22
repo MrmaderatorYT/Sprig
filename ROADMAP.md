@@ -1,10 +1,10 @@
 # Sprig — roadmap
 
-Оновлено: 2026-11-29. Реліз: 0.2 Preview (`versionCode=4`); попередні артефакти збережені окремо. Пакет: `com.ccs.sprig`.
+Оновлено: 2026-12-22. Реліз: 0.3 Preview (`versionCode=5`); попередні артефакти збережені окремо. Пакет: `com.ccs.sprig`.
 
 Мета — самостійна Android-платформа для інспекції й авторизованого тестування вебзастосунків із функціональністю, порівнюваною з Burp Suite Professional. Це орієнтир розвитку, а не заява про поточний паритет чи сумісність із закритими API PortSwigger.
 
-Реалізація та фактичні перевірки робочих змін 2026-11-28–29: [звіт](docs/DEVELOPMENT_2026_11_28.md). Пакування й перевірки 0.2: [release report](docs/RELEASE_0_2_PREVIEW.md). Попередні звіти зберігають власні версії та факти.
+Реалізація та фактичні перевірки робочих змін 2026-11-28–29: [звіт](docs/DEVELOPMENT_2026_11_28.md). Пакування й перевірки 0.3: [release report](docs/RELEASE_0_3_PREVIEW.md); 0.2: [release report](docs/RELEASE_0_2_PREVIEW.md). Попередні звіти зберігають власні версії та факти.
 
 Подальша робота з помилкою браузера, глобальним проксі, CA й доступністю IPv6: [окремий звіт](docs/BROWSER_NETWORK_2026_11_29.md).
 
@@ -124,7 +124,8 @@
 - [ ] Нотатки, tags, bookmarks, пошук у request/response, фільтри, збережені представлення.
 - [ ] Repeater tabs, історія змін, request groups, comparison, binary/hex editor.
   - [x] До 8 вкладок, імена/закладки, до 8 revisions, response search і прив’язка асинхронної відповіді до вкладки.
-  - [ ] Request groups, розширений comparison та binary/hex редактор.
+  - [x] Raw-режим (HTTP/1.1 байти без нормалізації, HTTP/2 заголовки без валідації), збереження зміненого Host і паралельна група: один запис фінальних кадрів HTTP/2 (до 30) або last-byte sync HTTP/1.1 (до 8). Evidence: `RawReplayTest` (6 JVM-тестів на локальних fixtures), емулятор API 33 для HTTP/1.1; HTTP/2-шлях на пристрої й реальні цілі не перевірено. [Опис і межі](docs/RAW_REPEATER.md).
+  - [ ] Групи з різних запитів понад 8 вкладок, послідовна відправка в одному з’єднанні, розширений comparison та binary/hex редактор.
 - [ ] Match/replace rules із preview, порядком виконання, scope і можливістю вимкнення.
 - [ ] Імпорт HAR/cURL, експорт відтворюваних запитів із redaction options.
   - [x] Bounded offline HAR/cURL import без виконання shell/network; явний redacted clipboard preview.
@@ -137,9 +138,11 @@
 ### WebSocket
 
 - [ ] `permessage-deflate`: negotiation, context takeover, fragmented compression, inflation limits.
+  - [x] Реалізовано (0.3 Preview): обидва плечі, context takeover, фрагментовані стиснуті повідомлення, ліміт 1 MiB — JVM тести `PerMessageDeflateTest`, `WebSocketDeflateProxyTest`; [TOOLS](docs/TOOLS.md#websocket). Не перевірено з реальними браузерами/на пристрої; `client_max_window_bits` < 15 не пропонується.
 - [ ] RFC 8441 extended CONNECT через H2 і RFC 9220 через H3.
 - [ ] Message search/filter/export, напрямки, timestamps, annotations і connection details.
 - [ ] Окремі правила interception/match/replace для сесій і напрямків.
+  - [x] Правила заміни й фільтр interception за напрямком і RE2 (0.3 Preview) — `WebSocketRulesTest`. Правил для окремої сесії ще немає.
 - [ ] Збережені ручні клієнти й керований reconnect без автоматичного повтору stateful messages.
 - [ ] Великі повідомлення через spooling/streaming зі збереженням коректної UTF-8/framing семантики.
 
@@ -151,7 +154,7 @@
 - [ ] Resource pools, adaptive throttling/backoff, правила для 429/Retry-After.
   - [x] Opt-in global Retry-After cooldown для 429/503, максимум 60s, cancellation-aware; без автоматичного повтору state-changing запитів.
   - [ ] Adaptive rate inference та спільні іменовані resource pools.
-- [ ] Session rules, cookie jar, token extraction, macro hooks і оновлення CSRF.
+- [x] Session rules, cookie jar, token extraction, macro hooks і оновлення CSRF (0.3 Preview) — JVM `SessionHandlingTest`, Robolectric `ToolDraftParsingTest`; [TOOLS](docs/TOOLS.md#session-handling). На пристрої не перевірено.
 - [ ] Multiple configurations, persisted results, pause/checkpoint/resume без дублювання запитів.
 - [ ] Розширений grep/extract, response comparison, clustering і result annotations.
 - [ ] Планування запусків у межах foreground lifecycle; явні battery/network policies.
@@ -166,16 +169,21 @@
 - [ ] Ізольований browser-assisted crawl із Java-керуванням, контрольованим JS runtime і origin boundaries.
 - [ ] SPA navigation, forms, DOM links, API discovery й endpoint deduplication.
 - [ ] Cookie jar, recorded login workflows, macros, session health і reauthentication.
+  - [x] Ті самі session rules застосовуються до Scanner, Param Miner, discovery і Sequencer (0.3 Preview, JVM). Запис login workflow через браузер ще не реалізований: кроки беруться з history/Repeater.
 - [ ] OpenAPI імпорт; XML, multipart, GraphQL і typed JSON insertion points.
+  - [x] XML text/attribute, URL path і cookie insertion points (0.3 Preview) — `ExtendedChecksTest`. OpenAPI, multipart, GraphQL variables і typed JSON — ні.
 - [ ] Crawl/audit окремими фазами; scan profiles, exclusions, checkpoints і incremental scans.
 
 ### Перевірки та якість результатів
 
 - [ ] Розширювана Java check API із metadata, budgets, applicability й evidence contract.
+  - [x] Декларативні custom checks `sprig-check-1` як дані, без завантаження коду (0.3 Preview) — `ExtendedChecksTest`. Java API для сторонніх checks не відкрито.
 - [ ] Browser-confirmed reflected/stored/DOM XSS у контрольованих тестових сценаріях.
 - [ ] Розширення injection/auth/access-control/request-handling checks із незалежними позитивними й негативними fixtures.
-- [ ] Розділити passive, low-impact active та state-changing checks; запускати відповідно до явного профілю.
+  - [x] 14 нових check ids (template errors, XSS context, NoSQL, XPath, LDAP, XXE, deserialization, JWT, GraphQL, path traversal, OS command, XXE file, два OOB) — JVM fixtures `ExtendedChecksTest`; [SCANNER](docs/SCANNER.md#checks-added-after-02-preview). Access-control checks і незалежний corpus для нових категорій — ні.
+- [x] Розділити passive, low-impact active та state-changing checks; запускати відповідно до явного профілю — окремий перемикач **Intrusive checks** з підтвердженням, engine відмовляє без `allowIntrusiveChecks` (0.3 Preview, `ExtendedChecksTest`).
 - [ ] Підтвердження blind findings через власний OAST, а не за HTTP-відповіддю на payload.
+  - [x] Scanner корелює взаємодії з власного Collaborator за унікальним marker (0.3 Preview) — JVM тест із тестовим каналом. Перевірки з реально розгорнутим Collaborator немає.
 - [ ] Baseline/control/retest, стабільність контенту, false-positive suppression із поясненнями.
 - [ ] Дедуплікація findings між сторінками/запусками, issue lifecycle і ручне підтвердження.
   - [x] Stable fingerprints, dedup у запуску, manual review states, CWE/remediation у звітах.
@@ -189,11 +197,11 @@
 
 - [ ] Документоване VPS deployment, DNS delegation/glue, TLS renewal, service supervision і upgrades.
 - [ ] End-to-end HTTP/HTTPS/DNS UDP/TCP/SMTP/STARTTLS/SMTPS перевірка на власному домені.
-- [ ] Автоматична прив’язка OAST token → scan/issue/request/insertion point.
+- [x] Автоматична прив’язка OAST token → scan/issue/request/insertion point у Scanner (0.3 Preview) — `ExtendedChecksTest` (`OobTracker`). Intruder такої прив’язки не має.
 - [ ] Polling із backoff, expiration/revoke, deduplication, offline handling і контрольовані сповіщення.
 - [ ] Server persistence, quotas, rate limits, abuse controls, redaction, cleanup та observability.
 - [ ] Версійований API, client/server compatibility tests і migration policy.
-- [ ] Java extension API для checks, payload sources/processors, editors та exporters.
+- [ ] Java extension API для checks, payload sources/processors, editors та exporters. Завантаження стороннього коду не планується для Play-збірки; замість нього — декларативні custom checks.
 - [ ] Модель довіри й дозволів extensions, resource quotas, crash isolation та compatibility versioning.
 - [ ] Визначити межі сумісності з Burp extensions; не обіцяти виконання BApps без реалізованого compatibility layer.
 
@@ -205,6 +213,8 @@
 - [ ] Закриті критичні дефекти; відтворюваний release checklist і підтримувана Android matrix.
 - [ ] Власний production signing key поза репозиторієм, перевірка оновлення зі старої версії та rollback/data policy.
 - [ ] CI: JVM/UI checks, lint, release build, dependency/security/license review, artifact hashes.
+  - [x] Додано `.github/workflows/ci.yml` (тести, lint, debug і unsigned release, distZip, SHA-256) та `dependencyInventory`; локально ті самі Gradle-завдання пройшли 16.12.2026.
+  - [ ] Перший фактичний прогін на GitHub, pin дій за SHA, security/license review у CI.
 - [ ] SBOM, повні third-party notices, актуальні LGPL sources/relinking instructions.
 - [ ] Перевірка permissions, backup/export, secret handling, logs і мережевої ізоляції.
   - [x] 0.1.2: source/dependency/DEX privacy audit, scoped local launcher picker, disable automatic downloadable emoji fonts, explicit capture disclosure and EN/UK privacy policy; regression fixtures. [Evidence and limits](docs/PRIVACY_AUDIT.md).
@@ -216,6 +226,32 @@
 - [ ] Канал розповсюдження та оновлень, release notes, integrity verification і crash reporting лише за explicit opt-in.
 
 **Критерій завершення:** стабільність і заявлені workflows підтверджені доказами. Номер 1.0 сам по собі не означає повного паритету з Burp.
+
+## Робота без root (0.3 Preview)
+
+Докази й межі: [docs/PRODUCTION_READINESS.md](docs/PRODUCTION_READINESS.md), [docs/BROWSER.md](docs/BROWSER.md).
+
+- [x] Вбудований браузер інспекції на System WebView через локальний проксі, довіра лише власному CA для точного хоста, без прямого fallback — JVM/Robolectric тести, одна сесія на емуляторі API 33 і одна на Pixel 7a (Android 17, debug).
+- [x] Пасивний site map з лімітами; match/replace правила з перевіркою незмінності маршруту й TLS-ідентичності; розкодований перегляд gzip/deflate/brotli — JVM тести.
+- [ ] Device/instrumented перевірка браузера (API 26–28, release build, process death, тривалі сесії, VPN + браузер одночасно, інші виробники).
+- [ ] Вкладки, завантаження/вивантаження за явною дією, client certificates.
+- [ ] Захист приватного ключа CA через Android Keystore з міграцією.
+- [ ] Оновлення privacy-документів і Play Data Safety щодо локальних cookies/даних сайтів браузера.
+
+## Інструменти тестування (0.3 Preview)
+
+Межі, формати й перелік тестів: [docs/TOOLS.md](docs/TOOLS.md). Докази — JVM/Robolectric і одна device-сесія на планшеті (див. пункти нижче).
+
+- [x] JWT editor, request smuggling builder і timing probe, DOM monitor у браузері, Param Miner — `JwtTest`, `SmugglingTest`, `ProductionWorkflowTest`, `ParamMinerTest`.
+- [x] Sequencer (live capture або вставлені токени, символьний/бітовий аналіз, FIPS 140-2) — `SequencerTest`.
+- [x] Comparer слів/рядків/байтів з Myers diff і межами — `ComparerTest`.
+- [x] Content discovery із soft-404 calibration і пропуском state-changing імен — `ContentDiscoveryTest`.
+- [x] CSRF PoC і clickjacking PoC — `PocTest`.
+- [x] HTML (зміст, зведення) і XML звіти Scanner з екрануванням — `ExtendedChecksTest`.
+- [x] Live journal проєкту для великої історії — `ProjectJournalTest`.
+- [x] Device-сесія нових інструментів на планшеті Samsung SM-T720 (LineageOS 22 / Android 15, WebView 156) з локальною фікстурою; знайдені дефекти виправлено й повторно перевірено — [PRODUCTION_READINESS.md](docs/PRODUCTION_READINESS.md#device-session-21-december-2026).
+- [ ] Device-перевірка на телефоні й з rotation, Intruder/parallel groups і HTML-звіту цього набору, OAST із реальним Collaborator, deflate з іншими браузерами, journal після process death.
+- [ ] Перевірки server-side prototype pollution, access control і browser-confirmed XSS.
 
 ## Дослідження після основних етапів · P2/P3
 

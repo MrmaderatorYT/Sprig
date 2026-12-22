@@ -15,6 +15,8 @@ final class ActiveChecks {
     interface Sender {Exchange send(String check,ScanRequest request)throws IOException;boolean cancelled();}
     private static final Pattern SQL_ERROR=Pattern.compile("(?i)(you have an error in your sql syntax|org\\.postgresql\\.util\\.psqlexception|unterminated quoted string at or near|unclosed quotation mark after the character string|microsoft ole db provider for sql server|microsoft sql native client|sqlite(?:3)?(?:exception|error):|ora-0(?:1756|1704|0933)|sqlstate\\[[0-9a-z]{5}\\])");
     private static final Pattern REDIRECT=Pattern.compile("(?i)(?:url|uri|redirect(?:_uri|_url|to)?|return(?:url|_url|to)?|next|continue|dest(?:ination)?|target|callback)");
+    /** Expression delimiters of common server-side template engines (Jinja2/Twig, EL/Freemarker, ERB/EJS, Ruby/Pug, Thymeleaf, doT, Razor, Smarty, Thymeleaf inline). */
+    static final String[][] TEMPLATE_SYNTAX={{"{{","}}"},{"${","}"},{"<%=","%>"},{"#{","}"},{"*{","}"},{"{{=","}}"},{"@(",")"},{"{","}"},{"[[${","}]]"},{"${{","}}"}};
     private ActiveChecks(){ }
     static void run(ScanRequest request,Exchange baseline,String body,List<ScanRequest.Point> points,Set<String> enabled,String callback,Sender sender,List<Finding> out)throws IOException{
         if(!complete(baseline))return;
@@ -75,14 +77,15 @@ final class ActiveChecks {
     }
     private static boolean accepts(Exchange exchange,String origin){return complete(exchange)&&exchange.status>=200&&exchange.status<400&&origin.equals(ScanSupport.header(exchange,"access-control-allow-origin"))&&"true".equalsIgnoreCase(ScanSupport.header(exchange,"access-control-allow-credentials"));}
     private static void template(ScanRequest.Point point,Exchange baseline,Sender sender,List<Finding> out)throws IOException{
-        for(String[] syntax:new String[][]{{"{{","}}"},{"${","}"}}){
+        for(String[] syntax:TEMPLATE_SYNTAX){
             String marker="sprig_"+ScanSupport.token()+"_";int a=ScanSupport.integer(17,70),b=ScanSupport.integer(13,70),c=a+3;
             String first=marker+syntax[0]+a+'*'+b+syntax[1]+marker;
             Exchange probe=sender.send("template",point.mutate(first));if(!success(probe))continue;
             String wanted=marker+(a*b)+marker,text=ScanSupport.text(probe);if(!text.contains(wanted)||text.contains(first))continue;
             Exchange control=sender.send("template",point.mutate(marker+syntax[0]+a+'x'+b+syntax[1]+marker));
             Exchange second=sender.send("template",point.mutate(marker+syntax[0]+c+'*'+b+syntax[1]+marker));
-            if(!success(control)||!success(second)||control.status!=baseline.status||probe.status!=baseline.status||second.status!=baseline.status||ScanSupport.text(control).contains(wanted)||!ScanSupport.text(second).contains(marker+(c*b)+marker)||ScanSupport.text(second).contains(marker+syntax[0]+c+'*'+b+syntax[1]+marker))continue;
+            // The literal control is a syntax error in strict engines (Jinja2, Twig, FreeMarker): an error page is a valid control, a computed product is not.
+            if(!complete(control)||!success(second)||probe.status!=baseline.status||second.status!=baseline.status||ScanSupport.text(control).contains(wanted)||!ScanSupport.text(second).contains(marker+(c*b)+marker)||ScanSupport.text(second).contains(marker+syntax[0]+c+'*'+b+syntax[1]+marker))continue;
             out.add(ScanSupport.finding("template-arithmetic-differential","Medium","Tentative","Template arithmetic evaluation observed","Two unique harmless multiplication expressions produced their expected results, while a literal control did not. Review whether a template engine evaluated user input; arbitrary code execution was not attempted or established.",point.base,point.label(),"Syntax "+syntax[0]+"…"+syntax[1]+"; results "+(a*b)+" and "+(c*b)+"; literal control negative. Marker "+marker,baseline,probe,control,second));return;
         }
     }

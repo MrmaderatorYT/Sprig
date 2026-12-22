@@ -43,6 +43,28 @@ public final class ProjectCodec {
             ProjectSnapshot result=new ProjectSnapshot(id,name,archived,time,entries,drafts);validate(result);return result;
         }catch(IllegalArgumentException e){throw new IOException("Invalid project",e);}
     }
+    /** One exchange in the project format, for the live journal; bodies over 512 KiB are cut and marked truncated. */
+    public static byte[] encodeExchange(Exchange e)throws IOException{
+        ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+        try(DataOutputStream out=new DataOutputStream(bytes)){
+            byte[] request=cut(e.requestBody),response=cut(e.responseBody);boolean truncated=e.truncated||request!=e.requestBody&&e.requestBody!=null||response!=e.responseBody&&e.responseBody!=null;
+            out.writeInt(MAGIC+1);out.writeLong(e.id);out.writeLong(e.timeMillis);out.writeLong(e.durationMillis);text(out,limit(e.method,256),256);text(out,limit(e.url,16*1024),16*1024);text(out,limit(e.protocol,32),32);text(out,limit(e.upstreamProtocol,32),32);out.writeInt(e.status);
+            text(out,limit(e.requestHeaders,128*1024),128*1024);text(out,limit(e.responseHeaders,128*1024),128*1024);text(out,limit(e.error,16*1024),16*1024);data(out,request,512*1024);data(out,response,512*1024);out.writeBoolean(e.tls);out.writeBoolean(truncated);
+        }
+        return bytes.toByteArray();
+    }
+    public static Exchange decodeExchange(byte[] bytes)throws IOException{
+        try(DataInputStream in=new DataInputStream(new ByteArrayInputStream(bytes))){
+            if(in.readInt()!=MAGIC+1)throw new IOException("Invalid journal record");
+            Exchange e=new Exchange();e.id=in.readLong();e.timeMillis=in.readLong();e.durationMillis=in.readLong();e.method=text(in,256);e.url=text(in,16*1024);e.protocol=text(in,32);e.upstreamProtocol=text(in,32);e.status=in.readInt();
+            e.requestHeaders=text(in,128*1024);e.responseHeaders=text(in,128*1024);e.error=text(in,16*1024);e.requestBody=data(in,512*1024);e.responseBody=data(in,512*1024);e.tls=in.readBoolean();e.truncated=in.readBoolean();
+            if(in.read()!=-1)throw new IOException("Trailing journal data");
+            return e;
+        }
+    }
+    private static byte[] cut(byte[] body){if(body==null)return new byte[0];return body.length>512*1024?Arrays.copyOf(body,512*1024):body;}
+    /** Cuts by UTF-8 safety margin: a Java char encodes to at most 3 bytes, and limits are on encoded bytes. */
+    private static String limit(String value,int maxBytes){if(value==null)return "";if(value.length()*3<=maxBytes)return value;byte[] b=value.getBytes(StandardCharsets.UTF_8);if(b.length<=maxBytes)return value;String cut=new String(b,0,maxBytes,StandardCharsets.UTF_8);while(cut.getBytes(StandardCharsets.UTF_8).length>maxBytes)cut=cut.substring(0,cut.length()-1);return cut;}
     private static int count(DataInputStream in,int max)throws IOException{int n=in.readInt();if(n<0||n>max)throw new IOException("Project count exceeds limit");return n;}
     private static void validate(ProjectSnapshot p)throws IOException{
         if(p==null||p.id==null||!p.id.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")||p.name==null||p.name.trim().isEmpty()||p.name.length()>80||p.exchanges.size()>MAX_ENTRIES||p.drafts.size()>MAX_DRAFTS)throw new IOException("Invalid project metadata or count");

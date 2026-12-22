@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Set;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -33,6 +34,46 @@ public class ExpandedScannerTest {
         Finding f=find(report,"template-arithmetic-differential");assertNotNull(f);assertEquals(4,f.evidenceExchangeIds.size());assertEquals("Tentative",f.confidence);assertTrue(f.detail.contains("not attempted"));
         ScanEngine echo=new ScanEngine((url,raw)->response(1,url,"Content-Type: text/html\r\n",value(url,"q")));
         assertNull(find(echo.run(config("https://fixture.test/?q=base","template"),null),"template-arithmetic-differential"));
+    }
+    /** Found on a device: a Jinja2-like engine answers the literal control {{AxB}} with a 500 syntax error, which hid the finding. */
+    @Test public void templateEvaluationAcceptsASyntaxErrorAsTheControl()throws Exception{
+        AtomicInteger ids=new AtomicInteger();ScanEngine strict=new ScanEngine((url,raw)->{
+            String q=value(url,"q");StringBuilder body=new StringBuilder();int at=0;
+            while(true){
+                int open=q.indexOf("{{",at);if(open<0){body.append(q.substring(at));break;}
+                int end=q.indexOf("}}",open+2);Matcher m=Pattern.compile("([0-9]+)\\*([0-9]+)").matcher(end<0?"":q.substring(open+2,end));
+                if(end<0||!m.matches())return response(ids.incrementAndGet(),url,500,"Content-Type: text/html\r\n","jinja2.exceptions.TemplateSyntaxError");
+                body.append(q,at,open).append(Long.parseLong(m.group(1))*Long.parseLong(m.group(2)));at=end+2;
+            }
+            return response(ids.incrementAndGet(),url,"Content-Type: text/html\r\n","Hello "+body);
+        });
+        Finding f=find(strict.run(config("https://fixture.test/?q=base","template"),null),"template-arithmetic-differential");
+        assertNotNull(f);assertEquals(4,f.evidenceExchangeIds.size());
+    }
+    /**
+     * Found on a device: a session rule's cookie jar put the captured token back into the scanner's tampered requests,
+     * so the JWT check compared the original token with itself. Probes must name the cookies they test.
+     */
+    @Test public void jwtProbesNameTheCookieTheyTamperWith()throws Exception{
+        String token=com.ccs.sprig.core.jwt.Jwt.signHmac("{\"alg\":\"HS256\",\"typ\":\"JWT\"}","{\"sub\":\"alice\",\"role\":\"user\"}","a-long-unguessable-test-key-0123456789".getBytes(StandardCharsets.UTF_8));
+        String captured="GET /me HTTP/1.1\r\nHost: fixture.test\r\nCookie: theme=dark; auth="+token+"\r\n\r\n";
+        java.util.List<String> tested=new java.util.concurrent.CopyOnWriteArrayList<>();AtomicInteger ids=new AtomicInteger();
+        ScanEngine engine=new ScanEngine(new ScanEngine.Transport(){
+            @Override public Exchange send(String url,byte[] raw){return send(url,raw,java.util.Collections.emptySet());}
+            @Override public Exchange send(String url,byte[] raw,Set<String> cookies){
+                String request=new String(raw,StandardCharsets.ISO_8859_1);tested.add(new java.util.TreeSet<>(cookies).toString());
+                Matcher m=Pattern.compile("auth=eyJ[A-Za-z0-9_-]*\\.eyJ[A-Za-z0-9_-]*\\.[A-Za-z0-9_-]*").matcher(request);   // decodes claims, never checks the signature
+                return m.find()?response(ids.incrementAndGet(),url,"Content-Type: text/html\r\n","<p>Hello alice</p>"):response(ids.incrementAndGet(),url,401,"Content-Type: text/html\r\n","<p>Unauthorized</p>");
+            }
+        });
+        ScanConfig config=new ScanConfig("https://fixture.test/me",captured.getBytes(StandardCharsets.ISO_8859_1));configure(config,"jwt");
+        ScanReport report=engine.run(config,null);
+        assertNotNull(report.findings.toString(),find(report,"jwt-signature-not-verified"));
+        assertEquals("baseline keeps every captured cookie refreshable","[]",tested.get(0));
+        assertTrue(tested.toString(),tested.subList(1,tested.size()).stream().allMatch("[auth]"::equals));
+        assertEquals(Collections.singleton("auth"),ScanEngine.changedCookies("theme=dark; auth=a.b.c","theme=dark; auth=x.y.z"));
+        assertEquals(Collections.singleton("added"),ScanEngine.changedCookies("a=1","a=1; added=2"));
+        assertTrue(ScanEngine.changedCookies("a=1; b=2","b=2;a=1").isEmpty());
     }
     @Test public void crlfNeedsAnActualNewHeaderNotBodyReflection()throws Exception{
         AtomicInteger ids=new AtomicInteger();ScanEngine engine=new ScanEngine((url,raw)->{
@@ -155,6 +196,7 @@ public class ExpandedScannerTest {
     private static ScanConfig config(String url,String...checks){ScanConfig config=new ScanConfig(url);configure(config,checks);return config;}
     private static void configure(ScanConfig config,String...checks){config.enabledChecks.clear();config.enabledChecks.addAll(Arrays.asList(checks));config.crawl=false;config.delayMillis=200;}
     private static Finding find(ScanReport report,String id){for(Finding f:report.findings)if(f.checkId.equals(id))return f;return null;}
+    private static Exchange response(long id,String url,int status,String headers,String body){Exchange e=response(id,url,headers,body);e.status=status;e.responseHeaders="HTTP/1.1 "+status+" Error\r\n"+headers+"\r\n";return e;}
     private static Exchange response(long id,String url,String headers,String body){Exchange e=new Exchange();e.id=id;e.url=url;e.status=200;e.method="GET";e.responseHeaders="HTTP/1.1 200 OK\r\n"+headers+"\r\n";e.responseBody=body==null?new byte[0]:body.getBytes(StandardCharsets.UTF_8);return e;}
     private static String value(String url,String name)throws IOException{return pair(URI.create(url).getRawQuery(),name);}
     private static String pair(String raw,String name)throws IOException{if(raw!=null)for(String pair:raw.split("&")){String[] kv=pair.split("=",2);if(URLDecoder.decode(kv[0],"UTF-8").equals(name))return kv.length>1?URLDecoder.decode(kv[1],"UTF-8"):"";}return "";}

@@ -7,6 +7,9 @@ import com.ccs.sprig.core.http2.Alpn;
 import com.ccs.sprig.core.http2.Http2Connection;
 import com.ccs.sprig.core.http3.Http3Client;
 import com.ccs.sprig.core.net.CallCancellation;
+import com.ccs.sprig.core.raw.Http2Burst;
+import com.ccs.sprig.core.raw.RawRequests;
+import com.ccs.sprig.core.rules.MatchReplaceRules;
 import com.ccs.sprig.core.websocket.WebSocketHandshake;
 import com.ccs.sprig.core.websocket.WebSocketHub;
 import java.io.ByteArrayInputStream;
@@ -24,9 +27,11 @@ import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -69,6 +74,9 @@ public final class ProxyServer {
     private ExecutorService streamWorkers;
     private volatile Http3Client http3Client;
     private final WebSocketHub webSockets;
+    private volatile MatchReplaceRules matchReplace = MatchReplaceRules.EMPTY;
+    private volatile String embedderPackage = "";
+    private volatile java.util.Set<String> refusedConnectHosts = java.util.Collections.emptySet();
 
     public ProxyServer(SessionStore store, InterceptController intercept, File caDirectory, SocketProtector protector) throws IOException {
         this(store, intercept, caDirectory, protector, (SSLSocketFactory) SSLSocketFactory.getDefault());
@@ -96,6 +104,29 @@ public final class ProxyServer {
     public boolean shouldInspectHost(String host) { return mitmEnabled && inScope(host); }
     public void setHttp3Client(Http3Client client) { http3Client = client; }
     public void setMitmEnabled(boolean enabled) { mitmEnabled = enabled; }
+    /** Applies to captured in-scope HTTP exchanges only; Repeater, Intruder and Scanner requests are sent as authored. */
+    /**
+     * The embedding app's package name. A WebView adds {@code X-Requested-With: <package>} to requests, telling every
+     * site which app is browsing; a header with exactly this value is removed from requests the proxy can read.
+     * Other values (for example {@code XMLHttpRequest}) and passed-through TLS tunnels are untouched.
+     */
+    public void setEmbedderPackage(String packageName) { embedderPackage = packageName == null ? "" : packageName; }
+    /**
+     * Exact host names an explicit-proxy client (the in-app browser's WebView) may not reach through this proxy.
+     * Used for services the WebView contacts on its own initiative rather than for a page. VPN-captured
+     * connections are never affected.
+     */
+    public void setRefusedConnectHosts(java.util.Collection<String> hosts) {
+        java.util.Set<String> next = new java.util.HashSet<>();
+        if (hosts != null) for (String host : hosts) if (host != null && next.size() < 64) next.add(host.toLowerCase(java.util.Locale.ROOT));
+        refusedConnectHosts = java.util.Collections.unmodifiableSet(next);
+    }
+    private void dropEmbedderHeader(HttpCodec.Message request) {
+        String own = embedderPackage;
+        if (!own.isEmpty()) request.headers.removeIf(h -> h[0].equalsIgnoreCase("x-requested-with") && h[1].trim().equals(own));
+    }
+    public void setMatchReplaceRules(MatchReplaceRules rules) { matchReplace = rules == null ? MatchReplaceRules.EMPTY : rules; }
+    public MatchReplaceRules getMatchReplaceRules() { return matchReplace; }
     /** Configure while stopped; limits apply to both connection workers and raw tunnel pumps. */
     public synchronized void setConnectionLimit(int limit) {
         if (limit < 1 || limit > 8) throw new IllegalArgumentException("Connection limit must be between 1 and 8");
@@ -189,6 +220,212 @@ public final class ProxyServer {
         }
     }
 
+    private static final int RAW_READ_TIMEOUT = 20_000, RAW_SURPLUS_WAIT = 800, RAW_SURPLUS_LIMIT = 256 * 1024;
+    /** Parallel HTTP/1.1 groups open one connection per request, so they stay much smaller than HTTP/2 groups. */
+    public static final int HTTP1_GROUP_LIMIT = 8;
+
+    /** One raw HTTP/1.1 send: the first parsed response and any further bytes the origin wrote on the same connection. */
+    public static final class RawReply {
+        public final Exchange exchange;
+        public final byte[] surplus;
+        public final int sentBytes;
+        public RawReply(Exchange exchange, byte[] surplus, int sentBytes) { this.exchange = exchange; this.surplus = surplus; this.sentBytes = sentBytes; }
+    }
+
+    /**
+     * Explicit raw send for request-framing experiments. HTTP/1.1 bytes reach the origin unchanged on one
+     * new connection; HTTP/2 headers skip normalization and field validation. The URL alone still decides
+     * the route, TLS SNI and certificate verification, and nothing is retried or pooled.
+     * A missing or failed response is reported in {@code exchange.error} rather than thrown.
+     */
+    public RawReply replayRaw(String url, byte[] bytes, String protocol) throws IOException { return replayRaw(url, bytes, protocol, RAW_READ_TIMEOUT); }
+
+    /** As {@link #replayRaw(String, byte[], String)} with a response wait of 1 to 30 seconds (HTTP/1.1 only; HTTP/2 keeps the default). */
+    public RawReply replayRaw(String url, byte[] bytes, String protocol, int readTimeoutMillis) throws IOException {
+        if (readTimeoutMillis < 1000 || readTimeoutMillis > 30_000) throw new IOException("Raw response wait must be 1 to 30 seconds");
+        CallCancellation.check();
+        if (bytes == null || bytes.length == 0 || bytes.length > RawRequests.MAX_RAW_BYTES) throw new IOException("Raw request must hold 1 byte to 1 MiB");
+        if ("HTTP/2".equals(protocol)) return new RawReply(replayGroup(url, Collections.singletonList(bytes), protocol, true, false).get(0), new byte[0], bytes.length);
+        if (!"HTTP/1.1".equals(protocol)) throw new IOException("Raw mode needs an explicit HTTP/1.1 or HTTP/2 protocol");
+        Target target = Target.url(url);
+        Exchange exchange = rawExchange(target, bytes, "HTTP/1.1");
+        long started = System.nanoTime(), finished = 0;
+        Semaphore budget = null;
+        Socket origin = null;
+        try {
+            budget = acquireRequestBudget();
+            origin = connect(target, "HTTP/1.1");
+            origin.setSoTimeout(readTimeoutMillis);
+            origin.getOutputStream().write(bytes);
+            origin.getOutputStream().flush();
+            BufferedInputStream input = new BufferedInputStream(origin.getInputStream(), 16 * 1024);
+            byte[] surplus = new byte[0];
+            try {
+                HttpCodec.Message response = HttpCodec.readResponse(input, RawRequests.method(bytes));
+                finished = System.nanoTime();
+                captureResponse(exchange, response);
+                exchange.upstreamProtocol = response.startLine.split(" ", 2)[0];
+                surplus = readSurplus(origin, input);
+            } catch (IOException failure) {
+                CallCancellation.check();
+                if (finished == 0) finished = System.nanoTime();
+                exchange.error = failure instanceof SocketTimeoutException ? "No complete response within " + readTimeoutMillis / 1000 + " s" : safeMessage(failure);
+            }
+            return new RawReply(exchange, surplus, bytes.length);
+        } catch (IOException failure) {
+            exchange.error = safeMessage(failure);
+            throw failure;
+        } finally {
+            exchange.durationMillis = TimeUnit.NANOSECONDS.toMillis((finished == 0 ? System.nanoTime() : finished) - started);
+            store.recordOwned(exchange);
+            if (origin != null) { sockets.remove(origin); close(origin); }
+            if (budget != null) releaseRequestBudget(budget);
+        }
+    }
+
+    /**
+     * Sends a bounded group so that every request completes at the origin at nearly the same moment.
+     * HTTP/2 uses one connection and releases all final frames in one write; HTTP/1.1 uses one connection
+     * per request and withholds each last byte. The whole group counts as one upstream admission.
+     * Per-request failures are reported in each {@code Exchange.error}; requests are never retried.
+     */
+    public List<Exchange> replayGroup(String url, List<byte[]> requests, String protocol, boolean raw, boolean preserveHost) throws IOException {
+        CallCancellation.check();
+        if (requests == null || requests.isEmpty() || requests.size() > Http2Burst.MAX_REQUESTS) throw new IOException("A parallel group holds 1 to " + Http2Burst.MAX_REQUESTS + " requests");
+        if (!("AUTO".equals(protocol) || "HTTP/1.1".equals(protocol) || "HTTP/2".equals(protocol))) throw new IOException("Parallel groups support HTTP/1.1 and HTTP/2 only");
+        for (byte[] bytes : requests) if (bytes == null || bytes.length == 0 || bytes.length > RawRequests.MAX_RAW_BYTES) throw new IOException("Each request must hold 1 byte to 1 MiB");
+        Target target = Target.url(url);
+        Semaphore budget = acquireRequestBudget();
+        List<Socket> opened = new ArrayList<>();
+        try {
+            Socket first = connect(target, protocol);
+            opened.add(first);
+            boolean h2 = first instanceof SSLSocket ? "h2".equals(Alpn.selected((SSLSocket) first)) : "HTTP/2".equals(protocol);
+            if ("HTTP/2".equals(protocol) && !h2) throw new IOException("Origin did not negotiate requested HTTP/2");
+            return h2 ? burst(target, first, requests, raw, preserveHost) : lastByteSync(target, opened, requests, raw, preserveHost);
+        } finally {
+            for (Socket socket : opened) { sockets.remove(socket); close(socket); }
+            releaseRequestBudget(budget);
+        }
+    }
+
+    private List<Exchange> burst(Target target, Socket origin, List<byte[]> requests, boolean raw, boolean preserveHost) throws IOException {
+        String scheme = target.tls ? "https" : "http";
+        List<Http2Burst.Request> prepared = new ArrayList<>(requests.size());
+        List<Exchange> exchanges = new ArrayList<>(requests.size());
+        for (byte[] bytes : requests) {
+            if (raw) { prepared.add(RawRequests.http2(bytes, scheme, target.authority())); exchanges.add(rawExchange(target, bytes, "HTTP/2")); continue; }
+            HttpCodec.Message request = HttpCodec.parseEditedRequest(bytes);
+            Target routed = target.withPath(request.startLine.split(" ", 3)[1]);
+            String authority = preserveHost && request.header("Host") != null ? request.header("Host") : target.authority();
+            HttpCodec.stripHopHeaders(request);
+            request.startLine = request.method() + " " + routed.path + " HTTP/1.1";
+            HttpCodec.normalizeLength(request, false);
+            prepared.add(RawRequests.http2(request, scheme, authority));
+            Exchange exchange = begin(request, routed);
+            exchange.protocol = "HTTP/2";
+            exchanges.add(exchange);
+        }
+        origin.setSoTimeout(RAW_READ_TIMEOUT);
+        List<Http2Burst.Result> results;
+        try {
+            results = Http2Burst.send(new BufferedInputStream(origin.getInputStream(), 16 * 1024), origin.getOutputStream(), prepared, raw);
+        } catch (IOException failure) {
+            for (Exchange exchange : exchanges) { exchange.error = safeMessage(failure); store.recordOwned(exchange); }
+            throw failure;
+        }
+        for (int i = 0; i < exchanges.size(); i++) {
+            Exchange exchange = exchanges.get(i);
+            Http2Burst.Result result = results.get(i);
+            exchange.upstreamProtocol = "HTTP/2";
+            exchange.status = result.status;
+            if (result.status != 0) {
+                StringBuilder head = new StringBuilder("HTTP/2 ").append(result.status).append("\r\n");
+                for (String[] header : result.headers) head.append(header[0]).append(": ").append(header[1]).append("\r\n");
+                exchange.responseHeaders = head.append("\r\n").toString();
+            }
+            exchange.responseBody = capture(result.body);
+            exchange.truncated |= result.truncated || result.body.length > CAPTURE_LIMIT;
+            exchange.error = result.error;
+            exchange.durationMillis = result.millis;
+            store.recordOwned(exchange);
+        }
+        return exchanges;
+    }
+
+    private List<Exchange> lastByteSync(Target target, List<Socket> opened, List<byte[]> requests, boolean raw, boolean preserveHost) throws IOException {
+        if (requests.size() > HTTP1_GROUP_LIMIT) throw new IOException("Origin uses HTTP/1.1; a parallel HTTP/1.1 group holds at most " + HTTP1_GROUP_LIMIT + " requests");
+        List<byte[]> wire = new ArrayList<>(requests.size());
+        List<Exchange> exchanges = new ArrayList<>(requests.size());
+        for (byte[] bytes : requests) {
+            if (raw) { wire.add(bytes); exchanges.add(rawExchange(target, bytes, "HTTP/1.1")); continue; }
+            HttpCodec.Message request = HttpCodec.parseEditedRequest(bytes);
+            Target routed = target.withPath(request.startLine.split(" ", 3)[1]);
+            HttpCodec.stripHopHeaders(request);
+            request.startLine = request.method() + " " + routed.path + " HTTP/1.1";
+            if (!preserveHost || request.header("Host") == null) request.set("Host", target.authority());
+            request.set("Connection", "close");
+            HttpCodec.normalizeLength(request, false);
+            wire.add(request.raw());
+            exchanges.add(begin(request, routed));
+        }
+        while (opened.size() < wire.size()) opened.add(connect(target, "HTTP/1.1"));
+        for (int i = 0; i < wire.size(); i++) {
+            Socket socket = opened.get(i);
+            socket.setSoTimeout(RAW_READ_TIMEOUT);
+            socket.getOutputStream().write(wire.get(i), 0, wire.get(i).length - 1);
+            socket.getOutputStream().flush();
+        }
+        try { Thread.sleep(Http2Burst.RELEASE_PAUSE_MILLIS); }
+        catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); throw new java.io.InterruptedIOException("Parallel group cancelled"); }
+        // Tight release loop: every connection is ready and needs exactly one more byte.
+        for (int i = 0; i < wire.size(); i++) {
+            byte[] bytes = wire.get(i);
+            try { opened.get(i).getOutputStream().write(bytes, bytes.length - 1, 1); opened.get(i).getOutputStream().flush(); }
+            catch (IOException failure) { exchanges.get(i).error = safeMessage(failure); }
+        }
+        long released = System.nanoTime();
+        for (int i = 0; i < wire.size(); i++) {
+            Exchange exchange = exchanges.get(i);
+            if (exchange.error.isEmpty()) {
+                try {
+                    HttpCodec.Message response = HttpCodec.readResponse(new BufferedInputStream(opened.get(i).getInputStream(), 16 * 1024), exchange.method);
+                    captureResponse(exchange, response);
+                    exchange.upstreamProtocol = response.startLine.split(" ", 2)[0];
+                } catch (IOException failure) {
+                    CallCancellation.check();
+                    exchange.error = failure instanceof SocketTimeoutException ? "No complete response within " + RAW_READ_TIMEOUT / 1000 + " s" : safeMessage(failure);
+                }
+            }
+            exchange.durationMillis = elapsed(released);
+            store.recordOwned(exchange);
+        }
+        return exchanges;
+    }
+
+    private static byte[] readSurplus(Socket origin, InputStream input) throws IOException {
+        java.io.ByteArrayOutputStream extra = new java.io.ByteArrayOutputStream();
+        origin.setSoTimeout(RAW_SURPLUS_WAIT);
+        byte[] buffer = new byte[8 * 1024];
+        try {
+            int count;
+            while (extra.size() < RAW_SURPLUS_LIMIT && (count = input.read(buffer, 0, Math.min(buffer.length, RAW_SURPLUS_LIMIT - extra.size()))) != -1) extra.write(buffer, 0, count);
+        } catch (SocketTimeoutException quiet) { /* the origin kept the connection open and sent nothing more */ }
+        catch (IOException closed) { CallCancellation.check(); }
+        return extra.toByteArray();
+    }
+
+    private Exchange rawExchange(Target target, byte[] bytes, String protocol) {
+        Exchange exchange = new Exchange();
+        exchange.id = store.nextId(); exchange.timeMillis = System.currentTimeMillis();
+        exchange.method = RawRequests.method(bytes); exchange.url = target.url(); exchange.tls = target.tls; exchange.protocol = protocol;
+        int end = Math.min(RawRequests.headEnd(bytes), RawRequests.MAX_HEAD_BYTES);
+        exchange.requestHeaders = new String(bytes, 0, end, StandardCharsets.ISO_8859_1);
+        exchange.requestBody = capture(Arrays.copyOfRange(bytes, end, bytes.length));
+        exchange.truncated = bytes.length - end > CAPTURE_LIMIT;
+        return exchange;
+    }
+
     private void acceptLoop(ServerSocket server,ExecutorService acceptingWorkers) {
         while (!server.isClosed()) {
             Socket client = null;
@@ -231,6 +468,11 @@ public final class ProxyServer {
             if (first.method().equals("CONNECT")) {
                 boolean transparent = "1".equals(first.header("X-Sprig-Transparent"));
                 fixed = Target.authority(first.startLine.split(" ", 3)[1], 443, true);
+                if (!transparent && refusedConnectHosts.contains(fixed.host.toLowerCase(java.util.Locale.ROOT))) {
+                    // Refused before any DNS lookup or upstream connection; deliberately not a history entry.
+                    sendError(output, 403, "Refused by Sprig: embedder service host");
+                    return;
+                }
                 output.write("HTTP/1.1 200 Connection Established\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
                 output.flush();
                 ClientHello hello = ClientHello.read(input);
@@ -281,7 +523,8 @@ public final class ProxyServer {
                 completedTransaction = true;
             }
         } catch (Exception e) {
-            recordFailure(fixed, e);
+            // Connections torn down by this proxy's own stop() are not traffic failures; keep them out of history.
+            if (!(listener == null && client.isClosed())) recordFailure(fixed, e);
             if (output != null) try { sendError(output, 502, safeMessage(e)); } catch (IOException ignored) { }
         } finally {
             if (!ownershipTransferred) { sockets.remove(client); close(client); }
@@ -298,7 +541,8 @@ public final class ProxyServer {
                 request = HttpCodec.parseEditedRequest(forwarded); target = target.withPath(request.startLine.split(" ",3)[1]);
                 exchange.url = socketUrl(target);
             }
-            WebSocketHandshake.prepareRequest(request);
+            com.ccs.sprig.core.websocket.PerMessageDeflate.Offer offer = WebSocketHandshake.clientOffer(request);
+            WebSocketHandshake.prepareRequest(request, offer != null);
             request.startLine = "GET " + target.path + " HTTP/1.1";
             captureRequest(exchange,request);
             Semaphore budget = acquireRequestBudget();
@@ -312,12 +556,21 @@ public final class ProxyServer {
                     HttpCodec.stripHopHeaders(response);HttpCodec.normalizeLength(response,false);response.set("Connection","close");
                     captureResponse(exchange,response);response.writeTo(clientOutput);return false;
                 }
-                WebSocketHandshake.validateResponse(request,response);
+                com.ccs.sprig.core.websocket.PerMessageDeflate.Agreement agreement = WebSocketHandshake.validateResponse(request,response);
                 captureResponse(exchange,response);
-                response.writeTo(clientOutput);sent101 = true;
+                // Each leg is negotiated on its own; the browser only sees compression when the origin also agreed to it.
+                String originHead = response.headText();
+                response.remove("Sec-WebSocket-Extensions");
+                boolean compress = agreement != null && offer != null;
+                if (compress) response.set("Sec-WebSocket-Extensions", com.ccs.sprig.core.websocket.PerMessageDeflate.clientResponse(offer));
+                com.ccs.sprig.core.websocket.PerMessageDeflate clientCodec = compress ? com.ccs.sprig.core.websocket.PerMessageDeflate.forClient(offer) : null;
+                com.ccs.sprig.core.websocket.PerMessageDeflate originCodec = agreement != null ? com.ccs.sprig.core.websocket.PerMessageDeflate.forOrigin(agreement) : null;
+                try { response.writeTo(clientOutput); }
+                catch (IOException failed) { if (clientCodec != null) clientCodec.close(); if (originCodec != null) originCodec.close(); throw failed; }
+                sent101 = true;
                 Socket ownedOrigin = origin;
-                webSockets.adoptProxy(reservation,socketUrl(target),request.headText(),response.headText(),clientInput,clientOutput,client,
-                        originInput,origin.getOutputStream(),origin,()->{sockets.remove(client);sockets.remove(ownedOrigin);});
+                webSockets.adoptProxy(reservation,socketUrl(target),request.headText(),originHead,clientInput,clientOutput,client,
+                        originInput,origin.getOutputStream(),origin,()->{sockets.remove(client);sockets.remove(ownedOrigin);},clientCodec,originCodec);
                 transferred = true; return true;
             } finally { releaseRequestBudget(budget); }
         } catch (IOException failure) {
@@ -395,8 +648,13 @@ public final class ProxyServer {
                 target = target.withPath(request.startLine.split(" ", 3)[1]);
                 exchange.url = target.url(); exchange.method = request.method();
             }
+            // The route and TLS identity are already fixed in target; rules rewrite only message content.
+            dropEmbedderHeader(request);
+            MatchReplaceRules rules = inScope(target.host) ? matchReplace : MatchReplaceRules.EMPTY;
+            if (rules.isActive()) rules.applyRequest(request, target.host);
             HttpCodec.Message response = perform(request, target, exchange, "HTTP/3".equals(protocol) ? "HTTP/3" : "AUTO");
             HttpCodec.stripHopHeaders(response);
+            if (rules.isActive() && rules.applyResponse(response, target.host)) HttpCodec.stripHopHeaders(response);
             int status = response.status();
             HttpCodec.normalizeLength(response, request.method().equalsIgnoreCase("HEAD") || status == 204 || status == 304);
             captureResponse(exchange, response);
@@ -443,8 +701,13 @@ public final class ProxyServer {
                 exchange.url = target.url();
                 exchange.method = request.method();
             }
+            // The route and TLS identity are already fixed in target; rules rewrite only message content.
+            dropEmbedderHeader(request);
+            MatchReplaceRules rules = inScope(target.host) ? matchReplace : MatchReplaceRules.EMPTY;
+            if (rules.isActive()) rules.applyRequest(request, target.host);
             HttpCodec.Message response = perform(request, target, exchange);
             HttpCodec.stripHopHeaders(response);
+            if (rules.isActive() && rules.applyResponse(response, target.host)) HttpCodec.stripHopHeaders(response);
             int status = response.status();
             HttpCodec.normalizeLength(response, request.method().equalsIgnoreCase("HEAD") || status == 204 || status == 304);
             response.set("Connection", shouldClose ? "close" : "keep-alive");

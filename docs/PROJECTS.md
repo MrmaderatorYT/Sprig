@@ -31,6 +31,10 @@ Release 0.1.3 introduces explicit opt-in local project snapshots. Its capture di
 - A single worker with queue capacity 1 owns repository activity operations; concurrent clicks are rejected with feedback. No file access, Keystore operations or encryption runs on the main thread. Configuration changes keep the operation in a ViewModel.
 - Opening authenticates and parses a bounded snapshot, validates drafts, then atomically replaces history under the shared memory budget. Insufficient memory preserves existing history and produces an error. History restoration alone starts no jobs.
 
+## Live journal (0.3 Preview)
+
+**Record live history here** appends every captured exchange to `<project id>.journal/` next to the snapshot, AES-GCM per record with the project key; the authenticated data binds project ID, segment and record index. Segments hold 500 records or 4 MiB; the journal is limited to 256 MiB, bodies to 512 KiB (marked truncated). Capture never waits for the disk: a queue of 256 records / 16 MiB counts drops. An interrupted tail is ignored and new records start a new segment. Recorded history is browsed in pages of 200; a page replaces History only while VPN capture is stopped. Recording stops with the process and is not resumed automatically. Deleting a project deletes its journal. `ProjectJournalTest` covers ordering across segments, appending, truncation, wrong key, tampering, interrupted tails, deletion and the encrypted settings blob.
+
 ## Verification
 
 Added `ProjectRepositoryTest` for encrypted round trips, operations, tampering, wrong keys, file-ID mismatch, failed-save preservation, interrupted-write cleanup, project count limits, traversal rejection and schema/field limits. Added `SessionRestoreTest` for ordering/ID ownership, body isolation, replacement without double-reserving old history, and failure preservation under shared memory pressure. Test execution results are reported by the integrating change; this document does not treat added tests as having passed.

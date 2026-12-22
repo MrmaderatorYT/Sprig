@@ -11,7 +11,7 @@ import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
 
-/** RFC 6455 handshake validation and explicit compression negotiation removal. */
+/** RFC 6455 handshake validation. Compression is negotiated per leg: the browser's offer is replaced by the proxy's own plain permessage-deflate offer. */
 public final class WebSocketHandshake {
     private static final String GUID="258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
     private WebSocketHandshake(){}
@@ -27,23 +27,32 @@ public final class WebSocketHandshake {
         if(request.header("Host")==null)throw new IOException("WebSocket request needs Host");
         protocols(offeredProtocols(request));
     }
-    public static void prepareRequest(HttpCodec.Message request)throws IOException {
+    public static void prepareRequest(HttpCodec.Message request)throws IOException {prepareRequest(request,false);}
+    /** The browser's first acceptable permessage-deflate offer, read before {@link #prepareRequest} removes it. */
+    public static PerMessageDeflate.Offer clientOffer(HttpCodec.Message request){java.util.List<String> values=new java.util.ArrayList<>();for(String[] h:request.headers)if(h[0].equalsIgnoreCase("Sec-WebSocket-Extensions"))values.add(h[1]);return PerMessageDeflate.acceptableOffer(values);}
+    public static void prepareRequest(HttpCodec.Message request,boolean offerDeflate)throws IOException {
         validateRequest(request);
         String connection=request.header("Connection");
         if(connection!=null)for(String name:connection.split(","))if(!name.trim().equalsIgnoreCase("Upgrade"))request.remove(name.trim());
         request.remove("Proxy-Authorization");request.remove("Proxy-Connection");request.remove("Keep-Alive");request.remove("TE");request.remove("Trailer");request.remove("Transfer-Encoding");request.remove("Content-Length");
         request.remove("Sec-WebSocket-Extensions");request.set("Connection","Upgrade");request.set("Upgrade","websocket");
+        if(offerDeflate)request.set("Sec-WebSocket-Extensions",PerMessageDeflate.NAME);
         String protocols=offeredProtocols(request);if(protocols!=null)request.set("Sec-WebSocket-Protocol",protocols);
         validateRequest(request);
     }
-    public static void validateResponse(HttpCodec.Message request,HttpCodec.Message response)throws IOException {
+    /** Returns the origin's permessage-deflate agreement, or null when it negotiated no extension. */
+    public static PerMessageDeflate.Agreement validateResponse(HttpCodec.Message request,HttpCodec.Message response)throws IOException {
         if(response.status()!=101||!response.startLine.startsWith("HTTP/1.1 "))throw new IOException("Origin refused WebSocket upgrade");
         if(!"websocket".equalsIgnoreCase(single(response,"Upgrade"))||!token(response,"Connection","upgrade"))throw new IOException("Invalid origin WebSocket Upgrade/Connection");
         if(!accept(single(request,"Sec-WebSocket-Key")).equals(single(response,"Sec-WebSocket-Accept")))throw new IOException("Invalid Sec-WebSocket-Accept");
         if(response.header("Content-Length")!=null||response.header("Transfer-Encoding")!=null)throw new IOException("WebSocket 101 must not include body framing");
-        if(response.header("Sec-WebSocket-Extensions")!=null)throw new IOException("Origin negotiated an unoffered WebSocket extension");
+        String extension=optionalSingle(response,"Sec-WebSocket-Extensions");
+        boolean offered=PerMessageDeflate.NAME.equals(optionalSingle(request,"Sec-WebSocket-Extensions"));
+        if(extension!=null&&!offered)throw new IOException("Origin negotiated an unoffered WebSocket extension");
+        PerMessageDeflate.Agreement agreement=extension==null?null:PerMessageDeflate.parseResponse(extension);
         String selected=optionalSingle(response,"Sec-WebSocket-Protocol");
         if(selected!=null&&(!protocols(offeredProtocols(request)).contains(selected)||selected.contains(",")))throw new IOException("Origin selected an unoffered WebSocket subprotocol");
+        return agreement;
     }
     public static String accept(String key)throws IOException {
         try{return Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-1").digest((key+GUID).getBytes(StandardCharsets.US_ASCII)));}

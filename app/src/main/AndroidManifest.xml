@@ -36,6 +36,23 @@
         <activity android:name=".ui.CollaboratorActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".ui.IntruderActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".ui.WebSocketActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".ui.MatchReplaceActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".ui.SiteMapActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".ui.JwtActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".ui.SmugglingActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".ui.ParamMinerActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".ui.SequencerActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".ui.ComparerActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".ui.SessionRulesActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".ui.DiscoveryActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".ui.PocActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".ui.CustomChecksActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <!-- Handles configuration changes itself so a rotation does not reload the inspected page. -->
+        <activity android:name=".ui.BrowserActivity" android:exported="false" android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density" />
+        <!-- The inspection browser sends no URL reputation lookups or WebView usage metrics to Google. -->
+        <meta-data android:name="android.webkit.WebView.EnableSafeBrowsing" android:value="false" />
+        <meta-data android:name="android.webkit.WebView.MetricsOptOut" android:value="true" />
         <service
             android:name=".vpn.CaptureVpnService"
             android:permission="android.permission.BIND_VPN_SERVICE"

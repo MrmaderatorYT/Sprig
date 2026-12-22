@@ -143,6 +143,10 @@ public final class MainActivity extends AppCompatActivity {
     private TextInputEditText urlEditor, requestEditor;
     private Spinner protocolEditor;
     private String repeaterProtocol="AUTO";
+    /** Process-local Repeater send options; visible switches, never persisted, off after a process restart. */
+    private static boolean repeaterRawMode, repeaterPreserveHost;
+    /** Lets a tool that produced a raw-only request (for example the smuggling builder) switch the visible Raw mode on. */
+    static void setRepeaterRawMode(boolean value) { repeaterRawMode = value; }
     private TextView replayResponse, replayMeta;
     private MaterialButton replayButton;
     private boolean replayBusy;
@@ -487,11 +491,15 @@ public final class MainActivity extends AppCompatActivity {
         LinearLayout protocolRow=row();protocolRow.setGravity(Gravity.CENTER_VERTICAL);protocolRow.addView(label(UiText.get(R.string.ui_protocol_5cdd2),MUTED),new LinearLayout.LayoutParams(0,-2,1));
         protocolEditor=new Spinner(this);String[] protocols={"AUTO","HTTP/1.1","HTTP/2","HTTP/3"};protocolEditor.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,protocols));
         for(int i=0;i<protocols.length;i++)if(protocols[i].equals(repeaterProtocol))protocolEditor.setSelection(i);protocolRow.addView(protocolEditor);addMargin(body,protocolRow,12);
+        addMargin(body, repeaterToggle(getString(R.string.repeater_preserve_host), getString(R.string.repeater_preserve_host_note), repeaterPreserveHost, value -> repeaterPreserveHost = value), 10);
+        addMargin(body, repeaterToggle(getString(R.string.repeater_raw_mode), getString(R.string.repeater_raw_note), repeaterRawMode, value -> repeaterRawMode = value), 8);
         LinearLayout requestLabel = row(); requestLabel.setGravity(Gravity.CENTER_VERTICAL); requestLabel.addView(label(UiText.get(R.string.ui_raw_request_d4e1c), MUTED), new LinearLayout.LayoutParams(0, -2, 1));
         MaterialButton template = textButton(UiText.get(R.string.ui_from_url_82fa7)); template.setOnClickListener(v -> templateFromUrl()); requestLabel.addView(template); addMargin(body, requestLabel, 10);
         TextInputLayout request = field(UiText.get(R.string.ui_http_1_1_request_36ff1), true, 12); request.setHintEnabled(false); requestEditor = (TextInputEditText)request.getEditText(); requestEditor.setText(repeaterRaw); requestEditor.setHorizontallyScrolling(true); body.addView(request);
         TextView note = text(UiText.get(R.string.ui_the_target_url_selects_the_server_and_tls_host_edit_mes_eeef3), 11, MUTED); note.setLineSpacing(dp(2), 1); addMargin(body, note, 9);
         replayButton = button(replayBusy ? getString(R.string.sending) : getString(R.string.send_request), GlyphDrawable.Kind.SEND, true); replayButton.setEnabled(!replayBusy); replayButton.setOnClickListener(v -> sendReplay()); addMargin(body, replayButton, 16);
+        MaterialButton group = button(getString(R.string.repeater_group_send), GlyphDrawable.Kind.SEND, false);
+        group.setOnClickListener(v -> showGroupDialog()); addMargin(body, group, 6);
         MaterialButton intruder=button(UiText.get(R.string.ui_send_to_intruder_59271),GlyphDrawable.Kind.TOOLS,false);
         intruder.setOnClickListener(v->{try{captureRepeater();IntruderActivity.prepareDraft(repeaterUrl,canonicalRaw(repeaterRaw),repeaterProtocol);startActivity(new Intent(this,IntruderActivity.class));}catch(IllegalArgumentException error){showError(UiText.get(R.string.ui_cannot_open_intruder_draft_15f60),error);}});addMargin(body,intruder,6);
         LinearLayout responseLabel = row(); responseLabel.setGravity(Gravity.CENTER_VERTICAL); replayMeta = label(lastReplayMeta, MUTED); replayMeta.setMaxLines(2); responseLabel.addView(replayMeta, new LinearLayout.LayoutParams(0, -2, 1));
@@ -586,20 +594,133 @@ public final class MainActivity extends AppCompatActivity {
         if (!(url.startsWith("http://") || url.startsWith("https://"))) { toast(UiText.get(R.string.ui_use_an_http_or_https_target_url_f25e5)); return; }
         if (repeaterRaw.trim().isEmpty()) { toast(UiText.get(R.string.ui_enter_a_raw_http_request_f7b64)); return; }
         replayBusy = true; replayButton.setEnabled(false); replayButton.setText(getString(R.string.sending));
-        final byte[] raw = canonicalRaw(repeaterRaw);
+        final boolean rawMode = repeaterRawMode, preserveHost = repeaterPreserveHost;
+        if (rawMode && !("HTTP/1.1".equals(repeaterProtocol) || "HTTP/2".equals(repeaterProtocol))) { finishReplay(); toast(getString(R.string.repeater_raw_protocol)); return; }
+        final byte[] raw = rawMode ? exactRaw(repeaterRaw) : canonicalRaw(repeaterRaw);
         final String selectedProtocol = repeaterProtocol;
         final long requestTabId=repeaterTabId;
         try{REPEATER_WORKSPACE.checkpoint(requestTabId);}catch(IllegalArgumentException e){finishReplay();showError(getString(R.string.workflow_limit),e);return;}
         if(!submitWork(() -> {
             try {
-                Exchange exchange = app().getProxy().replay(url, raw, selectedProtocol);
-                String response = rawResponse(exchange); String metadata = exchange.protocol + "  ·  " + exchange.status + "  ·  " + exchange.durationMillis + " ms  ·  " + bytes(exchange.responseBody == null ? 0 : exchange.responseBody.length);
+                com.ccs.sprig.core.proxy.ProxyServer.RawReply rawReply = rawMode ? app().getProxy().replayRaw(url, raw, selectedProtocol) : null;
+                // Raw mode sends bytes exactly as typed; only parsed Repeater sends go through session handling rules.
+                Exchange exchange = rawReply != null ? rawReply.exchange : app().sendTool(com.ccs.sprig.core.session.SessionRule.Tool.REPEATER, url, raw, selectedProtocol, preserveHost);
+                String response = rawResponse(exchange); String summary = exchange.protocol + "  ·  " + exchange.status + "  ·  " + exchange.durationMillis + " ms  ·  " + bytes(exchange.responseBody == null ? 0 : exchange.responseBody.length);
                 if (exchange.error != null && !exchange.error.isEmpty()) response += "\n\n" + exchange.error;
-                final String result = response;
+                if (rawReply == null) {
+                    // Session rules may replace cookies the user typed; say so instead of changing the request silently.
+                    try {
+                        String typed = com.ccs.sprig.core.session.RawEdit.parse(raw).header("Cookie");
+                        java.util.Set<String> replaced = com.ccs.sprig.core.session.RawEdit.changedCookies(typed, com.ccs.sprig.core.session.RawEdit.cookieHeader(exchange.requestHeaders));
+                        replaced.retainAll(com.ccs.sprig.core.session.RawEdit.cookieValues(typed).keySet());
+                        if (!replaced.isEmpty()) summary += "  ·  " + getString(R.string.repeater_session_cookies, String.join(", ", replaced));
+                    } catch (java.io.IOException unparsable) { /* the request was sent as typed; nothing to compare */ }
+                }
+                if (rawReply != null) {
+                    summary += "  ·  " + getString(R.string.repeater_raw_sent, rawReply.sentBytes);
+                    if (rawReply.surplus.length > 0) response += "\n\n" + getString(R.string.repeater_raw_surplus) + "\n" + bodyText(rawReply.surplus);
+                }
+                final String result = response, metadata = summary;
                 onMain(() -> { REPEATER_WORKSPACE.response(requestTabId,result,metadata);if(repeaterTabId==requestTabId){loadRepeaterTab();if(replayResponse!=null)replayResponse.setText(lastReplayResponse);if(replayMeta!=null)replayMeta.setText(lastReplayMeta);}finishReplay(); });
             } catch (Exception e) { onMain(() -> {REPEATER_WORKSPACE.response(requestTabId,message(e),getString(R.string.ui_request_failed_8bd1e));if(repeaterTabId==requestTabId){loadRepeaterTab();if(replayResponse!=null)replayResponse.setText(lastReplayResponse);if(replayMeta!=null)replayMeta.setText(lastReplayMeta);}finishReplay(); }); }
         })) finishReplay();
     }
+
+    private interface ToggleListener { void changed(boolean value); }
+
+    private View repeaterToggle(String title, String subtitle, boolean checked, ToggleListener listener) {
+        LinearLayout row = row(); row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout words = column(); words.addView(text(title, 14, TEXT));
+        TextView description = text(subtitle, 11, MUTED); description.setLineSpacing(dp(2), 1); addMargin(words, description, 3);
+        row.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+        MaterialSwitch toggle = new MaterialSwitch(this); toggle.setContentDescription(title); toggle.setChecked(checked);
+        toggle.setOnCheckedChangeListener((button, value) -> listener.changed(value)); row.addView(toggle);
+        return row;
+    }
+
+    private void showGroupDialog() {
+        if (!captureRepeater() || replayBusy) return;
+        LinearLayout form = column(); form.setPadding(dp(24), dp(8), dp(24), 0);
+        TextView note = text(getString(R.string.repeater_group_note, com.ccs.sprig.core.raw.Http2Burst.MAX_REQUESTS, com.ccs.sprig.core.proxy.ProxyServer.HTTP1_GROUP_LIMIT), 12, MUTED); note.setLineSpacing(dp(2), 1); form.addView(note);
+        TextInputLayout copies = field(getString(R.string.repeater_group_copies), false, 1);
+        copies.getEditText().setInputType(android.text.InputType.TYPE_CLASS_NUMBER); copies.getEditText().setFilters(new InputFilter[]{new InputFilter.LengthFilter(2)}); copies.getEditText().setText(String.format(Locale.US, "%d", 20));
+        addMargin(form, copies, 12);
+        TextInputLayout payloads = field(getString(R.string.repeater_group_payloads), true, 3);
+        payloads.getEditText().setFilters(new InputFilter[]{new InputFilter.LengthFilter(64 * 1024)});
+        addMargin(form, payloads, 10);
+        final boolean[] allTabs = {false};
+        addMargin(form, repeaterToggle(getString(R.string.repeater_group_all_tabs), getString(R.string.repeater_group_all_tabs_note), false, value -> { allTabs[0] = value; copies.setEnabled(!value); payloads.setEnabled(!value); }), 12);
+        new MaterialAlertDialogBuilder(this).setTitle(R.string.repeater_group_send).setView(form)
+                .setPositiveButton(R.string.send_request, (dialog, which) -> {
+                    int count; try { count = Integer.parseInt(copies.getEditText().getText().toString().trim()); } catch (NumberFormatException invalid) { count = 0; }
+                    sendGroup(count, allTabs[0], payloads.getEditText().getText().toString());
+                }).setNegativeButton(R.string.common_cancel, null).show();
+    }
+
+    /** Sends the current tab several times, or every open tab of the same origin once, as one synchronized group. */
+    private void sendGroup(int copies, boolean allTabs, String payloadText) {
+        if (!captureRepeater() || replayBusy) return;
+        final String url = repeaterUrl.trim(), protocol = repeaterProtocol; final boolean rawMode = repeaterRawMode, preserveHost = repeaterPreserveHost; final long requestTabId = repeaterTabId;
+        if (!(url.startsWith("http://") || url.startsWith("https://"))) { toast(UiText.get(R.string.ui_use_an_http_or_https_target_url_f25e5)); return; }
+        if ("HTTP/3".equals(protocol) || (rawMode && "AUTO".equals(protocol))) { toast(getString(rawMode ? R.string.repeater_raw_protocol : R.string.repeater_group_protocol)); return; }
+        final List<String> drafts = new ArrayList<>();
+        if (allTabs) { String origin = originOf(url); for (RepeaterWorkspace.Tab tab : REPEATER_WORKSPACE.tabs()) if (origin != null && origin.equals(originOf(tab.url.trim())) && !tab.raw.trim().isEmpty()) drafts.add(tab.raw); }
+        else if (!payloadText.trim().isEmpty()) {
+            List<String> payloads = new ArrayList<>();
+            for (String line : payloadText.split("\n")) if (!line.isEmpty() && payloads.size() <= com.ccs.sprig.core.raw.Http2Burst.MAX_REQUESTS) payloads.add(line.endsWith("\r") ? line.substring(0, line.length() - 1) : line);
+            if (payloads.isEmpty() || payloads.size() > com.ccs.sprig.core.raw.Http2Burst.MAX_REQUESTS) { toast(getString(R.string.repeater_group_invalid, com.ccs.sprig.core.raw.Http2Burst.MAX_REQUESTS)); return; }
+            try { drafts.addAll(com.ccs.sprig.core.raw.RawRequests.expand(repeaterRaw, payloads)); }
+            catch (IllegalArgumentException invalid) { toast(getString(R.string.repeater_group_marker)); return; }
+        }
+        else if (!repeaterRaw.trim().isEmpty()) for (int i = 0; i < copies; i++) drafts.add(repeaterRaw);
+        if (drafts.isEmpty() || drafts.size() > com.ccs.sprig.core.raw.Http2Burst.MAX_REQUESTS) { toast(getString(R.string.repeater_group_invalid, com.ccs.sprig.core.raw.Http2Burst.MAX_REQUESTS)); return; }
+        replayBusy = true; if (replayButton != null) { replayButton.setEnabled(false); replayButton.setText(getString(R.string.sending)); }
+        if (!submitWork(() -> {
+            try {
+                List<byte[]> requests = new ArrayList<>(drafts.size());
+                for (String draft : drafts) requests.add(rawMode ? exactRaw(draft) : canonicalRaw(draft));
+                List<Exchange> exchanges = app().getProxy().replayGroup(url, requests, protocol, rawMode, preserveHost);
+                final String result = groupReport(exchanges), metadata = groupMeta(exchanges);
+                onMain(() -> showGroupResult(requestTabId, result, metadata));
+            } catch (Exception e) { onMain(() -> showGroupResult(requestTabId, message(e), getString(R.string.ui_request_failed_8bd1e))); }
+        })) finishReplay();
+    }
+
+    private void showGroupResult(long tabId, String result, String metadata) {
+        REPEATER_WORKSPACE.response(tabId, result, metadata);
+        if (repeaterTabId == tabId) { loadRepeaterTab(); if (replayResponse != null) replayResponse.setText(lastReplayResponse); if (replayMeta != null) replayMeta.setText(lastReplayMeta); }
+        finishReplay();
+    }
+
+    private String groupMeta(List<Exchange> exchanges) {
+        java.util.Map<String, Integer> statuses = new java.util.TreeMap<>();
+        for (Exchange exchange : exchanges) statuses.merge(exchange.status == 0 ? getString(R.string.repeater_group_failed) : Integer.toString(exchange.status), 1, Integer::sum);
+        StringBuilder summary = new StringBuilder();
+        for (java.util.Map.Entry<String, Integer> entry : statuses.entrySet()) summary.append(summary.length() == 0 ? "" : ", ").append(entry.getKey()).append(" × ").append(entry.getValue());
+        Exchange first = exchanges.get(0);
+        return (first.upstreamProtocol.isEmpty() ? first.protocol : first.upstreamProtocol) + "  ·  " + getString(R.string.repeater_group_count, exchanges.size()) + "  ·  " + summary;
+    }
+
+    private String groupReport(List<Exchange> exchanges) {
+        StringBuilder report = new StringBuilder();
+        for (int i = 0; i < exchanges.size(); i++) {
+            Exchange exchange = exchanges.get(i);
+            report.append('#').append(i + 1).append("  ").append(exchange.status == 0 ? "---" : Integer.toString(exchange.status)).append("  ")
+                    .append(bytes(exchange.responseBody == null ? 0 : exchange.responseBody.length)).append("  ").append(exchange.durationMillis).append(" ms");
+            if (exchange.error != null && !exchange.error.isEmpty()) report.append("  ").append(exchange.error);
+            report.append('\n');
+        }
+        report.append('\n').append(getString(R.string.repeater_group_history)).append("\n\n").append(getString(R.string.repeater_group_first)).append('\n').append(rawResponse(exchanges.get(0)));
+        return report.toString();
+    }
+
+    private static String originOf(String url) {
+        try { java.net.URI uri = new java.net.URI(url); if (uri.getScheme() == null || uri.getHost() == null) return null; int port = uri.getPort() < 0 ? ("https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80) : uri.getPort(); return uri.getScheme().toLowerCase(Locale.ROOT) + "://" + uri.getHost().toLowerCase(Locale.ROOT) + ":" + port; }
+        catch (java.net.URISyntaxException invalid) { return null; }
+    }
+
+    /** Raw mode: the text is sent as written; only editor line breaks become CRLF, in the head and the body alike. */
+    static byte[] exactRaw(String raw) { return raw.replace("\r\n", "\n").replace("\n", "\r\n").getBytes(StandardCharsets.ISO_8859_1); }
 
     private boolean submitWork(Runnable task){return UiWorkQueue.submit(work,task,()->toast(getString(R.string.workspace_busy)));}
 
@@ -607,6 +728,18 @@ public final class MainActivity extends AppCompatActivity {
 
     private View buildTools() {
         LinearLayout body = scrollColumn(); addPageTitle(body, getString(R.string.nav_tools), UiText.get(R.string.ui_small_tools_precise_answers_ef372));
+        addWorkspaceCard(body,UiText.get(R.string.tools_browser_title),UiText.get(R.string.tools_browser_detail),UiText.get(R.string.tools_browser_open),BrowserActivity.class);
+        addWorkspaceCard(body,UiText.get(R.string.tools_sitemap_title),UiText.get(R.string.tools_sitemap_detail),UiText.get(R.string.tools_sitemap_open),SiteMapActivity.class);
+        addWorkspaceCard(body,UiText.get(R.string.tools_rules_title),UiText.get(R.string.tools_rules_detail),UiText.get(R.string.tools_rules_open),MatchReplaceActivity.class);
+        addWorkspaceCard(body,getString(R.string.jwt_title),getString(R.string.tools_jwt_detail),getString(R.string.tools_jwt_open),JwtActivity.class);
+        addWorkspaceCard(body,getString(R.string.smuggle_title),getString(R.string.tools_smuggle_detail),getString(R.string.tools_smuggle_open),SmugglingActivity.class);
+        addWorkspaceCard(body,getString(R.string.miner_title),getString(R.string.tools_miner_detail),getString(R.string.tools_miner_open),ParamMinerActivity.class);
+        addWorkspaceCard(body,getString(R.string.sequencer_title),getString(R.string.tools_sequencer_detail),getString(R.string.tools_sequencer_open),SequencerActivity.class);
+        addWorkspaceCard(body,getString(R.string.comparer_title),getString(R.string.tools_comparer_detail),getString(R.string.tools_comparer_open),ComparerActivity.class);
+        addWorkspaceCard(body,getString(R.string.session_title),getString(R.string.tools_session_detail),getString(R.string.tools_session_open),SessionRulesActivity.class);
+        addWorkspaceCard(body,getString(R.string.discovery_title),getString(R.string.tools_discovery_detail),getString(R.string.tools_discovery_open),DiscoveryActivity.class);
+        addWorkspaceCard(body,getString(R.string.poc_title),getString(R.string.tools_poc_detail),getString(R.string.tools_poc_open),PocActivity.class);
+        addWorkspaceCard(body,getString(R.string.custom_title),getString(R.string.tools_custom_detail),getString(R.string.tools_custom_open),CustomChecksActivity.class);
         addWorkspaceCard(body,"Intruder",UiText.get(R.string.ui_run_position_based_payload_attacks_with_controlled_conc_16c7a),UiText.get(R.string.ui_open_intruder_79218),IntruderActivity.class);
         addWorkspaceCard(body,"WebSocket",UiText.get(R.string.ui_inspect_live_ws_wss_messages_edit_held_traffic_and_repl_78b22),UiText.get(R.string.ui_open_websocket_24620),WebSocketActivity.class);
         addWorkspaceCard(body,UiText.get(R.string.ui_scanner_c7ee4),UiText.get(R.string.ui_crawl_a_scoped_target_run_bounded_active_checks_and_rev_281f3),UiText.get(R.string.ui_open_scanner_3ce9a),ScannerActivity.class);
@@ -855,12 +988,22 @@ public final class MainActivity extends AppCompatActivity {
         String protocolPath=connectionLabel(exchange);if(!safe(exchange.upstreamProtocol).isEmpty()&&!safe(exchange.protocol).equals(exchange.upstreamProtocol))protocolPath+=" → "+exchange.upstreamProtocol;
         TextView meta = label(status + "  ·  " + exchange.durationMillis + " ms  ·  " + protocolPath, hasError(exchange) ? ERROR : tunnel ? MUTED : PRIMARY); addMargin(body, meta, 10);
         ChipGroup tabs = new ChipGroup(this); tabs.setSingleSelection(true); tabs.setSelectionRequired(true); Chip request = chip(UiText.get(R.string.ui_request_4aed0)), response = chip(UiText.get(R.string.ui_response_6e617)); tabs.addView(request); tabs.addView(response); request.setChecked(true); addMargin(body, tabs, 10);
-        String fullRequest = httpRequest ? rawRequest(exchange) : tunnel ? UiText.get(R.string.ui_tcp_pass_through_n_nthis_connection_was_forwarded_witho_f3825) : UiText.get(R.string.ui_no_complete_http_request_was_captured_22f2f);
-        String fullResponse = httpRequest ? rawResponse(exchange) : UiText.get(R.string.ui_no_http_response_content_was_inspected_01e0b);
-        ScrollView scroll = new ScrollView(this); scroll.setFillViewport(false); TextView raw = code(fullRequest); raw.setTextSize(11); raw.setHorizontallyScrolling(true); scroll.addView(raw); body.addView(scroll, new LinearLayout.LayoutParams(-1, dp(330)));
-        TextView previewNote = text(UiText.get(R.string.ui_the_display_shows_a_shortened_preview_copy_includes_the_93da0), 11, MUTED); previewNote.setVisibility(fullRequest.length() > 256 * 1024 ? View.VISIBLE : View.GONE); addMargin(body, previewNote, 6);
-        request.setOnCheckedChangeListener((v, checked) -> { if (checked) { raw.setText(trim(fullRequest, 256 * 1024)); previewNote.setVisibility(fullRequest.length() > 256 * 1024 ? View.VISIBLE : View.GONE); } });
-        response.setOnCheckedChangeListener((v, checked) -> { if (checked) { raw.setText(trim(fullResponse, 256 * 1024)); previewNote.setVisibility(fullResponse.length() > 256 * 1024 ? View.VISIBLE : View.GONE); } });
+        // Index 0 is the request, 1 the response. A worker may replace either with a decoded display view.
+        final String[] full = {httpRequest ? rawRequest(exchange) : tunnel ? UiText.get(R.string.ui_tcp_pass_through_n_nthis_connection_was_forwarded_witho_f3825) : UiText.get(R.string.ui_no_complete_http_request_was_captured_22f2f),
+                httpRequest ? rawResponse(exchange) : UiText.get(R.string.ui_no_http_response_content_was_inspected_01e0b)};
+        final String[] decodedNote = {"", ""};
+        ScrollView scroll = new ScrollView(this); scroll.setFillViewport(false); TextView raw = code(full[0]); raw.setTextSize(11); raw.setHorizontallyScrolling(true); scroll.addView(raw); body.addView(scroll, new LinearLayout.LayoutParams(-1, dp(330)));
+        TextView previewNote = text(UiText.get(R.string.ui_the_display_shows_a_shortened_preview_copy_includes_the_93da0), 11, MUTED); previewNote.setVisibility(full[0].length() > 256 * 1024 ? View.VISIBLE : View.GONE); addMargin(body, previewNote, 6);
+        TextView encodingNote = text("", 11, AMBER); encodingNote.setVisibility(View.GONE); addMargin(body, encodingNote, 6);
+        Runnable showSelected = () -> { int side = response.isChecked() ? 1 : 0; raw.setText(trim(full[side], 256 * 1024)); previewNote.setVisibility(full[side].length() > 256 * 1024 ? View.VISIBLE : View.GONE); encodingNote.setText(decodedNote[side]); encodingNote.setVisibility(decodedNote[side].isEmpty() ? View.GONE : View.VISIBLE); };
+        request.setOnCheckedChangeListener((v, checked) -> { if (checked) showSelected.run(); });
+        response.setOnCheckedChangeListener((v, checked) -> { if (checked) showSelected.run(); });
+        if (httpRequest) submitWork(() -> {
+            String[] views = new String[2], notes = new String[2];
+            views[0] = decodedView(exchange.requestHeaders, exchange.requestBody, notes, 0); views[1] = decodedView(exchange.responseHeaders, exchange.responseBody, notes, 1);
+            if (views[0] == null && views[1] == null) return;
+            onMain(() -> { for (int side = 0; side < 2; side++) if (views[side] != null) { full[side] = views[side]; decodedNote[side] = notes[side]; } showSelected.run(); });
+        });
         if (exchange.error != null && !exchange.error.isEmpty()) { TextView error = text(exchange.error, 11, ERROR); addMargin(body, error, 10); }
         if (exchange.truncated) addMargin(body, text(UiText.get(R.string.ui_the_capture_limit_omitted_part_of_this_exchange_copy_in_a6d97), 11, AMBER), 8);
         List<PassiveAnalyzer.Finding> findings = PassiveAnalyzer.analyze(exchange);
@@ -881,11 +1024,22 @@ public final class MainActivity extends AppCompatActivity {
                 })
                 .setNeutralButton(UiText.get(R.string.ui_copy_af74f), (dialog, which) -> {
                     ClipboardManager clipboard = (ClipboardManager)getSystemService(Context.CLIPBOARD_SERVICE);
-                    clipboard.setPrimaryClip(ClipData.newPlainText(UiText.get(R.string.ui_captured_http_message_f6634), request.isChecked() ? fullRequest : fullResponse));
+                    clipboard.setPrimaryClip(ClipData.newPlainText(UiText.get(R.string.ui_captured_http_message_f6634), full[request.isChecked() ? 0 : 1]));
                     toast(exchange.truncated ? UiText.get(R.string.ui_copied_captured_bytes_omitted_content_is_unavailable_e3f41) : UiText.get(R.string.ui_complete_captured_message_copied_743e9));
                 }).setNegativeButton(getString(R.string.common_close), null).show();
         details.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setEnabled(httpRequest && !requestMayBeIncomplete);
         details.getButton(androidx.appcompat.app.AlertDialog.BUTTON_NEUTRAL).setEnabled(httpRequest);
+    }
+
+    /** Same size as the per-side capture limit, so a decoded view is never larger to show or copy than a raw capture could be. */
+    private static final int DECODED_VIEW_LIMIT = 512 * 1024;
+    /** Worker-side display decoding. Returns null when the wire bytes are already the readable representation. */
+    private String decodedView(String head, byte[] wire, String[] notes, int side) {
+        com.ccs.sprig.core.codec.ContentDecoder.Result view = com.ccs.sprig.core.codec.ContentDecoder.decodeMessage(head, wire == null ? new byte[0] : wire, DECODED_VIEW_LIMIT);
+        if (view.encoding.isEmpty() || wire == null || wire.length == 0) return null;
+        if (!view.decoded) { notes[side] = getString(R.string.decoded_unavailable, view.encoding, view.note); return safe(head).trim() + "\r\n\r\n" + bodyText(wire); }
+        notes[side] = view.complete ? getString(R.string.decoded_body_note, view.encoding) : getString(R.string.decoded_body_partial, view.encoding, view.note);
+        return safe(head).trim() + "\r\n\r\n" + bodyText(view.body);
     }
 
     private void showFindings(List<PassiveAnalyzer.Finding> findings) {

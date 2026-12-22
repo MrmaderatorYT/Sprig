@@ -15,7 +15,7 @@ Selected apps → Android VpnService TUN (IPv4/IPv6 TCP/UDP)
   Out-of-scope TLS/QUIC and other supported TCP/UDP → protected direct sockets
 ```
 
-All origin TLS paths verify certificate trust and hostname. The original IP/port stays pinned for transparent capture. Explicit Repeater selects its origin from the URL and request path from the editor. Redirects are returned, never automatically followed by the transport.
+All origin TLS paths verify certificate trust and hostname, including the explicit raw and parallel Repeater paths in `core.raw` ([RAW_REPEATER.md](RAW_REPEATER.md)), which change only what is written after the connection is established. The original IP/port stays pinned for transparent capture. Explicit Repeater selects its origin from the URL and request path from the editor. Redirects are returned, never automatically followed by the transport.
 
 IPv4 and bounded IPv6 TCP/UDP enter the same protected bridge. Unsupported IPv6 extension/fragment semantics are dropped before flow allocation (see IPV6.md). Fragmented IPv4, general ICMP/ICMPv6, IPv6-only/NAT64 acceptance and ECH need further support. Underlying IPv4/IPv6 DNS resolvers are reused; public resolvers remain fallback only.
 
@@ -24,7 +24,7 @@ VPN IPv6 advertisement follows a snapshot of the physical link: a usable IPv6 ad
 ## Modules
 
 - `app`: VPN lifecycle/consent, adaptive budgets, Material 3 workspaces, explicit Storage Access Framework exports.
-- `core`: packet bridge, proxy, HTTP/1/2/3 adapters, CA, history, interception, WebSocket, Intruder, Scanner, HAR, payload replay.
+- `core`: packet bridge, proxy, HTTP/1/2/3 adapters, CA, history, interception, WebSocket, Intruder, Scanner, HAR, payload replay. Packages for the testing tools (0.3 Preview) in [TOOLS.md](TOOLS.md): `jwt`, `smuggle`, `miner`, `sequencer`, `compare`, `session` (cookie jar, macros, session rules), `discovery`, `poc`; WebSocket compression and rules live in `websocket`.
 - `quic`: exact Kwik 0.12.2 source port, with its optional JMX heap logger replaced by a no-op hook for Android.
 - `qpack`: exact QPACK 2.1 source port, replacing one newer InputStream method with an equivalent bounded loop.
 - `oast`: Android-compatible authenticated Collaborator client and data models.
@@ -46,6 +46,7 @@ Original LGPL source JARs, complete modified source modules, patch descriptions 
 - DNS: two expiring resolver workers, queue eight, 12-second caller deadline. Numeric IPs are parsed without DNS; scoped cancellation wakes the waiting request even if the OS lookup ignores interruption. TLS/SNI still uses the original target name. Interface-scoped IPv6 literals are rejected.
 - Scanner/Intruder cancellation owns only scoped sockets/QUIC handles. Closing is done away from the UI thread. UI work queues are bounded and reject excess actions explicitly.
 - OAST server:128 sessions,24-hour TTL,256 events/2 MiB each,16 MiB aggregate,256 KiB JSON pages. Separate public-callback and management worker pools; SMTP/TCP DNS have absolute connection deadlines.
+- Session handling (0.3 Preview): rules apply only to the tools and hosts they name; requests from tools pass through `SprigApp.sendTool`, which runs the rule's cookie jar, expiry check and single-flight macro before the normal replay path. Captured VPN and browser traffic is not changed by session rules. Rules are AES-GCM encrypted with the app Keystore key in no-backup storage; the cookie jar is process memory only.
 - CA keys stay in app-private no-backup storage, public certificate export excludes the key. Keys are not hardware-backed in this version.
 - Traffic, reports and OAST sessions are process-local and ephemeral by default. Explicit user-saved projects persist HTTP history and current Repeater drafts in AES-GCM encrypted no-backup files backed by an Android Keystore key; no network jobs resume. See PROJECTS.md for quotas and key-loss behavior. HAR/JSON export is explicit and may contain sensitive target data. Collaborator API credentials never appear in callback domains or polling URLs.
 
@@ -57,6 +58,10 @@ Fresh origin connections remain the default. Forced HTTP/1.1 bodyless GET/HEAD w
 
 See `VALIDATION.md`, `DEVICE_TESTING.md`, `WEBSOCKET.md`, `INTRUDER.md`, `SCANNER.md`, `HTTP3.md` and `COLLABORATOR.md` for concrete checks and deployment requirements.
 
-## Privacy boundaries (0.1.2 plus unreleased projects)
+## Privacy boundaries (0.1.2 plus projects, 0.2–0.3 Preview)
 
 Launcher-app catalog is queried on demand on the UI work queue. Only the selected package names persist in private preferences, consumed by VpnService.Builder; catalog data is not a network/export input. Before user-started capture, a DialogFragment requires explicit disclosure consent ahead of normal Android permission flow. Captures are process-local by default; explicit encrypted project snapshots are the local persistence exception. The development disclosure describes that choice. Upstream traffic still leaves the device. EmojiCompat automatic downloadable-font initialization is disabled; platform font rendering remains. Detailed dependency/DEX evidence and limits: [PRIVACY_AUDIT.md](PRIVACY_AUDIT.md).
+
+## Inspection browser, site map and match/replace (0.3 Preview)
+
+`SprigApp.acquireProxy/releaseProxy` reference-count the loopback `ProxyServer` between VPN capture and the in-app browser. `BrowserActivity` routes the Android System WebView through that proxy with `ProxyController` and refuses to load when the override is unavailable. `BrowserTrust` accepts an interception certificate only when `CertificateAuthority.issuedFor` confirms it was signed by this device's CA key for exactly the requested host; origin TLS is still verified by the proxy. `core.rules.MatchReplaceRules` (32 rules, 1 MiB bodies) runs after Intercept on in-scope proxied exchanges and never changes the route or verified TLS identity. `core.sitemap.SiteMap` (4,000 nodes, depth 12) and `core.codec.ContentDecoder` (4 MiB, three layers) are passive, bounded views. Details and limits: `BROWSER.md`; verification status: `PRODUCTION_READINESS.md`.

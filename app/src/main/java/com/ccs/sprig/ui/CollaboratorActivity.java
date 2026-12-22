@@ -127,6 +127,25 @@ public final class CollaboratorActivity extends AppCompatActivity {
         void notifyModels(){for(Model model:models){Runnable observer=model.observer;if(observer!=null)observer.run();}}
     }
     private static final Shared SHARED=new Shared();
+    /**
+     * Out-of-band channel for the scanner, backed by the session shown on this screen on the user's own server.
+     * Null when no session is active or it expires within a minute. Polls with its own cursor.
+     */
+    static com.ccs.sprig.core.scanner.OobChannel scannerChannel(){
+        CollaboratorClient.Session session;String api;synchronized(SHARED){session=SHARED.session;api=SHARED.api;}
+        if(session==null||api==null||api.isEmpty())return null;
+        if(session.expiresAt>0&&session.expiresAt<System.currentTimeMillis()+60_000)return null;
+        final CollaboratorClient.Session owned=session;final String base=api;final long[] cursor={0};
+        return new com.ccs.sprig.core.scanner.OobChannel(){
+            @Override public String payloadHost(){return owned.payloadHost;}
+            @Override public synchronized List<com.ccs.sprig.core.scanner.OobChannel.Event> poll()throws IOException{
+                CollaboratorClient.Poll result=new CollaboratorClient(base).poll(owned,cursor[0]);cursor[0]=result.cursor;
+                List<com.ccs.sprig.core.scanner.OobChannel.Event> events=new ArrayList<>();
+                for(Interaction event:result.events)events.add(new com.ccs.sprig.core.scanner.OobChannel.Event(event.protocol,event.remoteAddress,event.summary,event.details,event.timeMillis));
+                return events;
+            }
+        };
+    }
     static final class ViewState {
         final String api,message;final CollaboratorClient.Session session;final List<Interaction> events;final boolean busy,error;
         ViewState(Shared shared){api=shared.api;message=shared.message;session=shared.session;events=new ArrayList<>(shared.events);busy=shared.busy;error=shared.error;}

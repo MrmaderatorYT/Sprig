@@ -1,10 +1,14 @@
 # Перевірки Sprig
 
+Зміни 0.3 Preview (браузер інспекції, site map, match/replace, розкодований перегляд тіл, CI) і їхні фактичні перевірки від 16.12.2026 — 334 JVM/Robolectric тести без помилок і пропусків (253 core, 3 oast, 6 collaborator-server, 72 app), lint 0 errors / 25 warnings, сесії на емуляторі API 33 і одна на Pixel 7a (Android 17, debug-збірка), без матриці пристроїв; raw-режим Repeater і паралельні групи перевірено JVM-fixtures та на емуляторі лише через HTTP/1.1: [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md).
+
+Інструменти тестування після 0.2 Preview (JWT, smuggling, DOM monitor, Param Miner, Sequencer, Comparer, session rules, discovery, PoC, нові Scanner checks, WebSocket deflate/rules, live journal) і фактичні перевірки від 21.12.2026: core 312, app 87 JVM/Robolectric тестів без помилок, lint 0 errors / 25 warnings. Того ж дня — сесія на планшеті Samsung SM-T720 (Android 15, WebView 156) з локальною фікстурою. Вона знайшла 7 дефектів; їх виправлено й повторно перевірено на пристрої. Звіт — [TOOLS.md](TOOLS.md), [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md#device-session-21-december-2026).
+
 Робочі зміни після 0.1.2 і їхні фактичні перевірки: [DEVELOPMENT_2026_11_28.md](DEVELOPMENT_2026_11_28.md).
 
 Подальше відтворення помилки браузера, налаштування CA й виправлення VPN address-family: [BROWSER_NETWORK_2026_11_29.md](BROWSER_NETWORK_2026_11_29.md).
 
-Поточний звіт пакування та перевірок 0.2 Preview: [RELEASE_0_2_PREVIEW.md](RELEASE_0_2_PREVIEW.md).
+Поточний звіт пакування та перевірок 0.3 Preview (22.12.2026, versionCode 5): [RELEASE_0_3_PREVIEW.md](RELEASE_0_3_PREVIEW.md). Попередній, 0.2 Preview: [RELEASE_0_2_PREVIEW.md](RELEASE_0_2_PREVIEW.md).
 
 Історичні перевірки релізу0.1.2 Preview: [RELEASE_0_1_2_PREVIEW.md](RELEASE_0_1_2_PREVIEW.md). Попередні0.1.1: [RELEASE_0_1_1_PREVIEW.md](RELEASE_0_1_1_PREVIEW.md).
 

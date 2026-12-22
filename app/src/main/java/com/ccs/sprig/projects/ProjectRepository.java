@@ -54,7 +54,9 @@ public final class ProjectRepository {
     }
     public void rename(String id,String name)throws IOException{synchronized(LOCK){ProjectSnapshot p=load(id);save(new ProjectSnapshot(id,name.trim(),p.archived,System.currentTimeMillis(),p.exchanges,p.drafts));}}
     public void archive(String id,boolean archived)throws IOException{synchronized(LOCK){ProjectSnapshot p=load(id);save(new ProjectSnapshot(id,p.name,archived,System.currentTimeMillis(),p.exchanges,p.drafts));}}
-    public void delete(String id)throws IOException{synchronized(LOCK){File target=file(id);if(target.exists()&&!target.delete())throw new IOException("Cannot delete project");}}
+    public void delete(String id)throws IOException{synchronized(LOCK){File target=file(id);new ProjectJournal(directory,id,keySource).delete();if(target.exists()&&!target.delete())throw new IOException("Cannot delete project");}}
+    /** The live history journal stored next to a project. */
+    public ProjectJournal journal(String id)throws IOException{file(id);return new ProjectJournal(directory,id,keySource);}
     private File[] files()throws IOException{
         if(!directory.exists())return new File[0];File[] pending=directory.listFiles((dir,name)->name.endsWith(".pending"));
         if(pending==null)throw new IOException("Cannot inspect project storage");for(File f:pending){file(f.getName().substring(0,f.getName().length()-8));if(!f.delete())throw new IOException("Cannot remove interrupted project write");}

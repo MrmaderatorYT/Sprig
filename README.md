@@ -1,8 +1,14 @@
 # Sprig — Android web security workspace
 
-**Sprig 0.2 Preview** (`versionCode=4`), пакет **`com.ccs.sprig`**. Увесь код застосунку, протокольних модулів, Scanner і серверної частини написаний на **Java**. Gradle — Groovy; немає Kotlin compiler plugin, Compose чи NDK-модуля. Інтерфейс — нативний Material Design 3.
+**Sprig 0.3 Preview** (`versionCode=5`), пакет **`com.ccs.sprig`**. Увесь код застосунку, протокольних модулів, Scanner і серверної частини написаний на **Java**. Gradle — Groovy; немає Kotlin compiler plugin, Compose чи NDK-модуля. Інтерфейс — нативний Material Design 3.
 
 Це самостійний інструмент для інспекції й тестування, а не ліцензійна копія продукту PortSwigger. HTTP/2, HTTP/3, WebSocket, Intruder, Scanner і Collaborator реалізовані; повна функціональна паритетність із Burp Suite Professional ще не заявляється.
+
+## Оновлення 0.3 Preview
+
+Додано [браузер інспекції](docs/BROWSER.md) без root і VPN, site map, match/replace та [інструменти тестування](docs/TOOLS.md): JWT editor, request smuggling, DOM monitor, Param Miner, Sequencer, Comparer, session rules і макроси, content discovery, CSRF/clickjacking PoC, custom checks, OAST через власний Collaborator, стиснення й правила WebSocket, live journal проєкту. Інструменти перевірено на JVM і в одній сесії на планшеті Android 15 з локальною фікстурою; межі — у [PRODUCTION_READINESS.md](docs/PRODUCTION_READINESS.md).
+
+[Реліз 0.3](https://github.com/MrmaderatorYT/Sprig/releases/tag/v0.3-preview) · [Підписаний APK](https://github.com/MrmaderatorYT/Sprig/releases/download/v0.3-preview/Sprig-0.3-Preview-signed.apk) · [Підписаний AAB для Google Play](https://github.com/MrmaderatorYT/Sprig/releases/download/v0.3-preview/Sprig-0.3-Preview-signed.aab) · [Вихідні коди](https://github.com/MrmaderatorYT/Sprig/releases/download/v0.3-preview/Sprig-0.3-Preview-source.zip) · [Перевірки релізу](docs/RELEASE_0_3_PREVIEW.md).
 
 ## Оновлення 0.2 Preview
 
@@ -14,6 +20,8 @@
 
 ## Реалізовано
 
+Зміни 0.3 Preview: фактичний стан перевірок і перелік того, що лишається до production, — у [docs/PRODUCTION_READINESS.md](docs/PRODUCTION_READINESS.md).
+
 | Можливість | Реалізація |
 | --- | --- |
 | VPN capture | Локальний `VpnService`, IPv4 та умовний IPv6 TCP/UDP, вибір застосунків, системна згода, сповіщення та network lifecycle |
@@ -22,12 +30,15 @@
 | HTTP/2 | TLS ALPN на Android 10+/API 29+, h2c prior knowledge, multiplexing, HPACK/Huffman, flow control, RESET/GOAWAY |
 | HTTP/3 | Справжній QUIC v1/v2 + TLS 1.3 + QPACK, UDP MITM, збереження IP/порту призначення, окремий Repeater client |
 | Intercept | Forward / Drop / редагування HTTP/1, HTTP/2 і HTTP/3 через спільний шлях обробки |
-| Repeater | AUTO / HTTP/1.1 / HTTP/2 / HTTP/3, до 8 вкладок, request revisions, закладки, пошук у відповіді, імпорт cURL/HAR |
+| Repeater | AUTO / HTTP/1.1 / HTTP/2 / HTTP/3, до 8 вкладок, request revisions, закладки, пошук у відповіді, імпорт cURL/HAR; явні [raw-режим, збереження Host і паралельні групи](docs/RAW_REPEATER.md) |
 | WebSocket | ws/wss MITM через HTTP/1 Upgrade, text/binary, fragmentation, live history, hold/edit/drop, replay і ручний клієнт |
 | Intruder | Sniper, Battering ram, Pitchfork, Cluster bomb; lazy payloads, per-set processing, pacing, pause/resume/cancel, grep/extract, bounded results, CSV/JSON |
 | Scanner | 16 категорій, query/header/form/JSON insertion points, контрольовані captured POST, evidence/control, confidence, скасування, JSON/HTML/CSV |
 | Collaborator | Власний Java OAST-сервер DNS UDP/TCP, HTTP/HTTPS, SMTP/STARTTLS/SMTPS; Android-клієнт, приватні payload-и, polling, revoke, JSON |
 | Проєкти й діагностика | Явні локальні Keystore-encrypted snapshots, квоти, archive/delete; opt-in resource samples та JSON export |
+| Браузер інспекції (0.3 Preview) | System WebView через локальний проксі без VPN, root і встановлення CA; довіра лише власному CA пристрою для точного хоста; без прямого fallback. [Деталі й межі](docs/BROWSER.md) |
+| Site map, match/replace (0.3 Preview) | Пасивне обмежене дерево origin/шляхів; до 32 впорядкованих правил заміни заголовків і тіл у scope; розкодований перегляд gzip/deflate/brotli |
+| Інструменти тестування (0.3 Preview) | JWT editor, request smuggling, DOM monitor, Param Miner, Sequencer, Comparer слів/рядків/байтів, session handling rules і макроси, content discovery, CSRF/clickjacking PoC, декларативні custom checks, OAST-перевірки через власний Collaborator, permessage-deflate і правила WebSocket, live journal проєкту — [docs/TOOLS.md](docs/TOOLS.md). JVM/Robolectric перевірки й одна сесія на планшеті з локальною фікстурою (Android 15); OAST, process death і телефонні екрани на пристрої не перевірялися |
 | Інші інструменти | HTTP history з пошуком у заголовках/тілах та DiffUtil, streaming HAR, Decoder, Comparer, до 500 payload replay із затримкою |
 
 HTTP/2 використовує Netty для HPACK; HTTP/3 — Java Kwik/Agent15 та QPACK. Android-порти `quic` і `qpack` прибирають настільний JMX-monitor та несумісні з ранніми Android `readNBytes` і `Stream.dropWhile`. Вихідні коди, точні зміни та LGPL-тексти включені. Деталі — [third-party notices](docs/THIRD_PARTY.md).
@@ -47,7 +58,7 @@ HTTP/2 використовує Netty для HPACK; HTTP/3 — Java Kwik/Agent15
 - Debug APK: `app/build/outputs/apk/debug/app-debug.apk`.
 - R8 release APK: `app/build/outputs/apk/release/app-release-unsigned.apk`; для розповсюдження потрібен ваш ключ підпису.
 - Java-сервер: `collaborator-server/build/distributions/collaborator-server-0.3.0.zip`.
-- Старі локальні preview-артефакти підписані debug-ключем. GitHub Release **0.2 Preview** містить APK та AAB, підписаний власним release-ключем розробника. Ключ і пароль не включені у вихідні коди.
+- Старі локальні preview-артефакти підписані debug-ключем. GitHub Releases **0.2 Preview** і **0.3 Preview** містять APK та AAB, підписаний власним release-ключем розробника. Ключ і пароль не включені у вихідні коди.
 
 ## Перший запуск і протоколи
 

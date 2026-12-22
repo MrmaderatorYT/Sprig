@@ -10,7 +10,7 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 
-/** Strict RFC 6455 framing. No compression extension is negotiated. */
+/** Strict RFC 6455 framing. RSV1 is accepted only on the first frame of a data message when permessage-deflate was negotiated. */
 public final class WebSocketFrames {
     public static final int MAX_MESSAGE_BYTES=1024*1024;
     public static final class ProtocolException extends IOException {
@@ -18,19 +18,22 @@ public final class WebSocketFrames {
         public ProtocolException(int code,String message){super(message);closeCode=code;}
     }
     public static final class Frame {
-        public final boolean fin;
+        public final boolean fin,rsv1;
         public final int opcode;
         public final byte[] payload;
-        public Frame(boolean fin,int opcode,byte[] payload){this.fin=fin;this.opcode=opcode;this.payload=payload;}
+        public Frame(boolean fin,int opcode,byte[] payload){this(fin,false,opcode,payload);}
+        public Frame(boolean fin,boolean rsv1,int opcode,byte[] payload){this.fin=fin;this.rsv1=rsv1;this.opcode=opcode;this.payload=payload;}
     }
     private WebSocketFrames(){}
     public static Frame read(InputStream input,boolean expectMasked)throws IOException {
         int a=input.read();if(a<0)return null;return readFollowing(input,expectMasked,a);
     }
-    static Frame readFollowing(InputStream input,boolean expectMasked,int a)throws IOException {
+    static Frame readFollowing(InputStream input,boolean expectMasked,int a)throws IOException {return readFollowing(input,expectMasked,a,false);}
+    static Frame readFollowing(InputStream input,boolean expectMasked,int a,boolean compression)throws IOException {
         int b=one(input);
-        boolean fin=(a&128)!=0,masked=(b&128)!=0;int opcode=a&15;
-        if((a&112)!=0)throw protocol(1002,"Unexpected WebSocket RSV bits; extensions are disabled");
+        boolean fin=(a&128)!=0,masked=(b&128)!=0,rsv1=(a&64)!=0;int opcode=a&15;
+        if((a&48)!=0)throw protocol(1002,"Unexpected WebSocket RSV2/RSV3 bits");
+        if(rsv1&&(!compression||(opcode!=1&&opcode!=2)))throw protocol(1002,compression?"RSV1 is only valid on the first frame of a data message":"Unexpected WebSocket RSV1 bit; compression was not negotiated");
         if(opcode!=0&&opcode!=1&&opcode!=2&&opcode!=8&&opcode!=9&&opcode!=10)throw protocol(1002,"Unknown WebSocket opcode");
         if(masked!=expectMasked)throw protocol(1002,expectMasked?"Client frame must be masked":"Server frame must not be masked");
         long size=b&127;
@@ -41,15 +44,19 @@ public final class WebSocketFrames {
         byte[] mask=masked?bytes(input,4):null,payload=bytes(input,(int)size);
         if(masked)for(int i=0;i<payload.length;i++)payload[i]^=mask[i&3];
         if(opcode==8)validateClose(payload,!expectMasked);
-        return new Frame(fin,opcode,payload);
+        return new Frame(fin,rsv1,opcode,payload);
     }
     public static void write(OutputStream output,boolean mask,boolean fin,int opcode,byte[] payload,SecureRandom random)throws IOException {
         write(output,mask,fin,opcode,payload,0,payload.length,random);
     }
     public static void write(OutputStream output,boolean mask,boolean fin,int opcode,byte[] payload,int offset,int length,SecureRandom random)throws IOException {
+        write(output,mask,fin,false,opcode,payload,offset,length,random);
+    }
+    public static void write(OutputStream output,boolean mask,boolean fin,boolean rsv1,int opcode,byte[] payload,int offset,int length,SecureRandom random)throws IOException {
         if(length>MAX_MESSAGE_BYTES||length<0||offset<0||offset>payload.length-length)throw protocol(1009,"Invalid WebSocket payload length");
         if(opcode>=8&&(!fin||length>125))throw protocol(1002,"Invalid WebSocket control frame");
-        output.write((fin?128:0)|opcode);
+        if(rsv1&&opcode!=1&&opcode!=2)throw protocol(1002,"RSV1 is only valid on the first frame of a data message");
+        output.write((fin?128:0)|(rsv1?64:0)|opcode);
         int bit=mask?128:0;
         if(length<126)output.write(bit|length);
         else if(length<=65535){output.write(bit|126);output.write(length>>>8);output.write(length);}

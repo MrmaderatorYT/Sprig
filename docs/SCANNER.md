@@ -21,7 +21,7 @@ Captured Cookie/Authorization headers are reused only when their original Host/a
 | `sql-error` | SQL error differential | Repeated apostrophe probes versus an exactly repeated baseline and a benign control with the baseline status. New database-specific errors are tentative leads. |
 | `redirect` | External redirect | Two fresh destinations under reserved `example.invalid`; checks Location against each marker, repeats the unchanged baseline/control and never follows the external redirect. |
 | `cors` | Credentialed CORS | Two distinct untrusted Origin values must each be reflected with credentials enabled. Actual sensitive-data access remains unproven. |
-| `template` | Template arithmetic | Two unique multiplication expressions (`{{…}}` or `${…}`) and a literal control. No function calls, commands or arbitrary code execution. |
+| `template` | Template arithmetic | Two unique multiplication expressions (`{{…}}` or `${…}`) and a literal control. The control may fail with a syntax error, as it does in strict engines, but must not contain the product. No function calls, commands or arbitrary code execution. |
 | `crlf` | Response-header injection | Two fresh encoded line-break markers must each become their matching actual response-header value and be absent from baseline/control. Body reflection alone is insufficient. |
 | `host-header` | Forwarded Host reflection | Distinct X-Forwarded-Host markers, unique cache-buster URLs and no-store/no-cache request headers. Actual Host, routing and TLS hostname remain unchanged. No shared-cache poisoning or cross-user retrieval is attempted. |
 | `methods` | OPTIONS/TRACE | Reads advertised Allow methods and sends a credential-free TRACE marker. PUT/DELETE and other destructive methods are not invoked. TRACE omits captured headers and query parameters. |
@@ -32,6 +32,28 @@ Captured Cookie/Authorization headers are reused only when their original Host/a
 | `csrf` | Form audit | POST form without an obvious familiar CSRF field name. Forms are not submitted. SameSite, Origin/Referer and other defenses may apply. |
 | `dom` | DOM source/sink observations | Browser-controlled source and dangerous HTML/code sink patterns in JavaScript source. No JavaScript execution, taint/dataflow proof or confirmed DOM XSS. |
 | `oast` | User-provided callback | Requires the user's own callback URL/hostname. Submits a unique `/sprig-scan/<marker>` correlation path. A successful HTTP probe is not a callback; use your Collaborator events to corroborate it. No default public service is used. |
+
+### Checks added after 0.2 Preview
+
+0.3 Preview; covered by `ExtendedChecksTest` and the existing corpus tests (JVM fixtures only). See [TOOLS.md](TOOLS.md#scanner) for intrusive opt-in, OAST and custom checks.
+
+| Registry ID | Category | Behavior and evidence |
+| --- | --- | --- |
+| `template-error` | Template engine errors | Malformed template syntax; an engine error signature must appear twice and be absent from a benign control. No evaluation. The `template` check now tries ten delimiter pairs. |
+| `xss-context` | Reflected XSS breakout | After a reflection, two fresh markers around ``< > " ' ` `` show which characters survive unencoded in that context. No script is executed. |
+| `nosql` | NoSQL injection | MongoDB-style operator differential and database error signatures with a control. No data is changed. |
+| `xpath`, `ldap` | XPath/LDAP errors | Quote or filter metacharacters; processor error signatures twice, absent from a benign control. |
+| `xxe` | XML entity expansion | Captured XML bodies only: split internal entities whose expansion is observable. No external resource. |
+| `deserialization` | Serialized objects | Passive recognition of Java, .NET, PHP, Python and Ruby serialized values (parameters, cookies, headers); truncated copies look for deserializer errors. |
+| `jwt` | JWT signature handling | Offline weak-secret check, then unsigned and invalid-signature copies compared with the baseline and a garbage control. |
+| `graphql` | GraphQL introspection | GraphQL-like paths only; one read-only introspection query. |
+| `path-traversal` | File read (intrusive) | Traversal payloads for `/etc/passwd` or `win.ini`; signature twice and absent for a nonexistent file. Content is omitted from the report. |
+| `os-command` | Command injection (intrusive) | `echo` with split markers that only join when a shell runs, then `sleep`/`ping` timing with a zero-delay control. Executes commands if vulnerable. |
+| `xxe-file` | XXE file read (intrusive) | External entities pointing at a well-known system file, captured XML only. |
+| `oob-interaction` | Out-of-band interaction | URL, XML and header payloads pointing at your own Collaborator; correlated by marker after the crawl. |
+| `oob-intrusive` | Out-of-band command/SQL (intrusive) | nslookup, MSSQL `xp_dirtree`, Oracle `UTL_INADDR`, MySQL `LOAD_FILE` and JNDI payloads pointing at your own Collaborator. |
+
+Insertion points added: URL path segments, cookie values and captured XML text/attributes (all opt-in). Reports add an XML format (`sprig-scan-xml-1`) and an HTML contents/summary table.
 
 The `host-header` category tests **X-Forwarded-Host**, not raw Host authority or cache poisoning. Raw-Host Intruder behavior, if selected separately, is outside this scanner check.
 

@@ -28,6 +28,21 @@ public final class WebSocketInterceptor {
     private final AtomicLong ids=new AtomicLong();
     private final CopyOnWriteArrayList<Runnable> listeners=new CopyOnWriteArrayList<>();
     private volatile boolean enabled;
+    /** Only messages matching the filter are held; others pass straight through. Null pattern means all messages. */
+    private volatile String filterDirection;private volatile com.google.re2j.Pattern filterPattern;
+    public void setFilter(String direction,String regex){
+        if(direction!=null&&!direction.equals(WebSocketHub.CLIENT_TO_SERVER)&&!direction.equals(WebSocketHub.SERVER_TO_CLIENT))throw new IllegalArgumentException("Unknown direction");
+        com.google.re2j.Pattern compiled=null;
+        if(regex!=null&&!regex.isEmpty()){if(regex.length()>1000)throw new IllegalArgumentException("Filter is limited to 1000 characters");try{compiled=com.google.re2j.Pattern.compile(regex);}catch(com.google.re2j.PatternSyntaxException e){throw new IllegalArgumentException("Invalid RE2 expression: "+e.getDescription());}}
+        filterDirection=direction;filterPattern=compiled;
+    }
+    public String filterDirection(){return filterDirection;}
+    public String filterRegex(){com.google.re2j.Pattern p=filterPattern;return p==null?"":p.pattern();}
+    boolean matchesFilter(String direction,int opcode,byte[] payload){
+        String d=filterDirection;if(d!=null&&!d.equals(direction))return false;
+        com.google.re2j.Pattern p=filterPattern;if(p==null)return true;
+        return p.matcher(new String(payload,opcode==1?java.nio.charset.StandardCharsets.UTF_8:java.nio.charset.StandardCharsets.ISO_8859_1)).find();
+    }
     private int pendingBytes;
     private final long holdMillis;private final MemoryBudget budget;
     public WebSocketInterceptor(){this(new MemoryBudget(9L*1024*1024),TimeUnit.SECONDS.toMillis(HOLD_SECONDS));}
@@ -48,6 +63,7 @@ public final class WebSocketInterceptor {
         Pending p;
         synchronized(this){
             if(!enabled)return new Decision(payload,null);if(!sessionOpen.getAsBoolean())return new Decision(null,null);
+            if(!matchesFilter(direction,opcode,payload))return new Decision(payload,null);
             if(pending.size()>=16||pendingBytes+payload.length>4*1024*1024)throw new IOException("WebSocket interception queue is full");
             MemoryBudget.Reservation lease=budget.tryReserve(MemoryBudget.Category.WEBSOCKET_INTERCEPT,payload.length+256L);
             if(lease==null)throw new IOException("Shared memory budget is busy: WebSocket hold");

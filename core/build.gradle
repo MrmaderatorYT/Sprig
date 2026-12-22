@@ -13,6 +13,8 @@ dependencies {
     implementation 'io.netty:netty-codec-http2:4.1.139.Final'
     implementation 'com.google.code.gson:gson:2.13.2'
     implementation 'com.google.re2j:re2j:1.8'
+    // Pure Java Brotli decoder (MIT) for bounded inspection of captured bodies; no encoder, no JNI.
+    implementation 'org.brotli:dec:0.1.2'
     implementation project(':quic')
     implementation 'tech.kwik:agent15:4.0'
     implementation project(':qpack')

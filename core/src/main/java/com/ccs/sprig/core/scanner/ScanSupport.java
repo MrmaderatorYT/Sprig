@@ -1,10 +1,7 @@
 package com.ccs.sprig.core.scanner;
 
 import com.ccs.sprig.core.model.Exchange;
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.IDN;
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -13,8 +10,6 @@ import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.Locale;
 import java.util.regex.Pattern;
-import java.util.zip.GZIPInputStream;
-import java.util.zip.InflaterInputStream;
 
 final class ScanSupport {
     private static final SecureRandom RANDOM=new SecureRandom();
@@ -44,11 +39,9 @@ final class ScanSupport {
     static boolean html(Exchange e){String type=header(e,"content-type").toLowerCase(Locale.ROOT);return type.contains("text/html")||type.contains("application/xhtml+xml");}
     static String text(Exchange e){
         byte[] body=e.responseBody==null?new byte[0]:e.responseBody;if(body.length>512*1024)return "";
-        String encoding=header(e,"content-encoding").toLowerCase(Locale.ROOT);if(encoding.isEmpty()||encoding.equals("identity"))return new String(body,StandardCharsets.UTF_8);
-        try(InputStream input=encoding.equals("gzip")?new GZIPInputStream(new ByteArrayInputStream(body)):encoding.equals("deflate")?new InflaterInputStream(new ByteArrayInputStream(body)):null){
-            if(input==null)return "";ByteArrayOutputStream output=new ByteArrayOutputStream();byte[] buffer=new byte[4096];int count;
-            while((count=input.read(buffer))!=-1){if(output.size()+count>512*1024)return "";output.write(buffer,0,count);}return new String(output.toByteArray(),StandardCharsets.UTF_8);
-        }catch(IOException ignored){return "";}
+        // Shared bounded decoder (gzip, deflate, Brotli). Incomplete or unsupported views are not analysed.
+        com.ccs.sprig.core.codec.ContentDecoder.Result decoded=com.ccs.sprig.core.codec.ContentDecoder.decode(header(e,"content-encoding"),body,512*1024);
+        return decoded.complete?new String(decoded.body,StandardCharsets.UTF_8):"";
     }
     static String token(){byte[] bytes=new byte[8];RANDOM.nextBytes(bytes);char[] digits="0123456789abcdef".toCharArray(),result=new char[16];for(int i=0;i<bytes.length;i++){result[i*2]=digits[(bytes[i]>>>4)&15];result[i*2+1]=digits[bytes[i]&15];}return new String(result);}
     static int integer(int min,int range){return min+RANDOM.nextInt(range);}
