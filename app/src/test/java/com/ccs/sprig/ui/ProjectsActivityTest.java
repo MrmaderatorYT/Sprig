@@ -31,6 +31,8 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import org.junit.After;
@@ -238,6 +240,20 @@ public class ProjectsActivityTest {
             assertEquals(legacy.id, folders.load("Legacy").id);
             assertNull(shown(activity, activity.getString(R.string.projects_section_legacy), false));
         }
+    }
+
+    /** Returning from a system picker refreshes the list and delivers the picked file at once; it must not be refused. */
+    @Test public void actionRightAfterAListRefreshIsNeverRefused() {
+        ProjectsActivity.Model model = new ProjectsActivity.Model(SprigApp.get(), repository, folders);
+        AtomicInteger done = new AtomicInteger();
+        for (int i = 1; i <= 1000; i++) {
+            model.refresh();
+            model.run(() -> { done.incrementAndGet(); return 0; });
+            long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (model.busy && System.nanoTime() < end) Thread.yield();
+            assertEquals("Refused, or reported idle before it ran", i, done.get());
+        }
+        assertEquals(0, model.message);
     }
 
     @Test public void exportInterruptedByAProcessRestartIsReportedAndLeavesNoFile() throws Exception {

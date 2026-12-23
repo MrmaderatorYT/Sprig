@@ -551,7 +551,8 @@ public class ProjectsActivity extends AppCompatActivity {
     public static final class Model extends AndroidViewModel {
         final ProjectRepository repository;
         final ProjectFolders folders;
-        final ExecutorService work = UiWorkQueue.create("sprig-projects", 1);
+        /** Room for one list refresh and one action, even before the worker has taken either. */
+        final ExecutorService work = UiWorkQueue.create("sprig-projects", 2);
         volatile List<ProjectFolders.Entry> entries = Collections.emptyList();
         volatile List<ProjectRepository.Info> legacy = Collections.emptyList();
         volatile boolean busy;
@@ -579,22 +580,26 @@ public class ProjectsActivity extends AppCompatActivity {
         /** A worker step; returns the success message, or 0 for none. */
         interface Task { int perform() throws Exception; }
 
-        private final java.util.concurrent.atomic.AtomicInteger pending = new java.util.concurrent.atomic.AtomicInteger();
+        /** Guards {@link #pending}, {@link #onlyRefresh} and changes of {@link #busy}: main and worker threads update them together. */
+        private final Object state = new Object();
+        private int pending;
         /** True while the only queued work is a list refresh, which a user action may follow instead of being refused. */
-        private volatile boolean onlyRefresh;
+        private boolean onlyRefresh;
 
         /** Rereads the lists. onStart refreshes before an activity result arrives, so this must not block that result. */
-        void refresh() { if (pending.get() == 0) submit(() -> 0, true); }
+        void refresh() { submit(() -> 0, true); }
 
         void run(Task task) {
-            if (pending.get() > 0 && !onlyRefresh) { message = R.string.projects_busy; notifyObserver(); return; }
-            submit(task, false);
+            if (!submit(task, false)) { message = R.string.projects_busy; notifyObserver(); }
         }
 
-        private void submit(Task task, boolean refresh) {
-            onlyRefresh = refresh && pending.get() == 0;
-            pending.incrementAndGet();
-            busy = true;
+        private boolean submit(Task task, boolean refresh) {
+            synchronized (state) {
+                if (pending > 0 && (refresh || !onlyRefresh)) return false;
+                onlyRefresh = refresh;
+                pending++;
+                busy = true;
+            }
             notifyObserver();
             UiWorkQueue.submit(work, () -> {
                 try { int result = task.perform(); if (result != 0) message = result; }
@@ -605,10 +610,11 @@ public class ProjectsActivity extends AppCompatActivity {
                     finished();
                 }
             }, () -> { message = R.string.projects_busy; finished(); });
+            return true;
         }
 
         private void finished() {
-            if (pending.decrementAndGet() == 0) { onlyRefresh = false; busy = false; }
+            synchronized (state) { if (--pending == 0) { onlyRefresh = false; busy = false; } }
             notifyObserver();
         }
 

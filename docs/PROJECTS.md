@@ -93,7 +93,7 @@ If any step fails, the new folder is removed and the private copy is kept. Nothi
 - Imports read at most one maximal project file and fail rather than truncate.
 - The list shows at most 200 project folders and decrypts nothing: it reads only each file's 37-byte header.
 - Saving writes `project.sprig.pending`, syncs it and atomically renames it over `project.sprig`. If atomic replacement is unsupported, the save fails and the previous file remains.
-- One worker with a queue of one runs every project operation; concurrent taps get "busy" feedback. No file access, key derivation or encryption runs on the main thread. The operation state lives in a ViewModel.
+- One worker runs every project operation. Its queue has room for one list refresh and one action; further taps get "busy" feedback. No file access, key derivation or encryption runs on the main thread. The operation state lives in a ViewModel.
 - The screen is a `RecyclerView` with `ListAdapter`/`DiffUtil`, capped at 840 dp wide on tablets.
 - Key derivation with 600,000 iterations takes about 0.8 s on the JVM test host. On a Samsung SM-T720 (Android 15) saving a new project took 5–6 s from the OK tap to the written file; key derivation was not timed separately there. A remembered key skips derivation.
 
