@@ -5,7 +5,7 @@ import android.view.ViewGroup;
 import android.widget.TextView;
 import android.os.Bundle;
 import com.ccs.sprig.SprigApp;
-import com.google.android.material.bottomnavigation.BottomNavigationView;
+import com.google.android.material.navigation.NavigationBarView;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
@@ -20,7 +20,7 @@ public class RepeaterWorkflowUiTest {
     @Test public void newTabAndBookmarkSurviveRecreationWithoutBundleBodies(){
         RepeaterWorkspace.INSTANCE.clear();
         try(ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()){
-            View root=c.get().getWindow().getDecorView();BottomNavigationView nav=find(root,BottomNavigationView.class);nav.setSelectedItemId(103);
+            View root=c.get().getWindow().getDecorView();NavigationBarView nav=find(root,NavigationBarView.class);nav.setSelectedItemId(103);
             TextView add=text(root,"New");assertNotNull(add);add.performClick();assertEquals(2,RepeaterWorkspace.INSTANCE.tabs().size());
             RepeaterWorkspace.INSTANCE.bookmark(RepeaterWorkspace.INSTANCE.current().id);
             long id=RepeaterWorkspace.INSTANCE.current().id;c.saveInstanceState(new Bundle());c.recreate();assertEquals(id,RepeaterWorkspace.INSTANCE.current().id);assertTrue(RepeaterWorkspace.INSTANCE.current().bookmarked);
@@ -30,7 +30,7 @@ public class RepeaterWorkflowUiTest {
     @Test public void openingEmptyProjectDiscardsPreviousCredentialsWithoutSending()throws Exception{
         RepeaterWorkspace.INSTANCE.clear();
         try(ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()){
-            MainActivity a=c.get();BottomNavigationView nav=find(a.getWindow().getDecorView(),BottomNavigationView.class);nav.setSelectedItemId(103);
+            MainActivity a=c.get();NavigationBarView nav=find(a.getWindow().getDecorView(),NavigationBarView.class);nav.setSelectedItemId(103);
             java.lang.reflect.Field url=MainActivity.class.getDeclaredField("urlEditor"),raw=MainActivity.class.getDeclaredField("requestEditor");url.setAccessible(true);raw.setAccessible(true);
             ((android.widget.EditText)url.get(a)).setText("https://private.fixture/");((android.widget.EditText)raw.get(a)).setText("GET /secret HTTP/1.1\r\nHost: private.fixture\r\nCookie: secret-session\r\n\r\n");
             c.pause().stop();assertTrue(RepeaterWorkspace.INSTANCE.current().raw.contains("secret-session"));MainActivity.restoreProjectDrafts(java.util.Collections.emptyList());c.start().resume().visible();

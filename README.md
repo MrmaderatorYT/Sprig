@@ -35,7 +35,7 @@
 | Intruder | Sniper, Battering ram, Pitchfork, Cluster bomb; lazy payloads, per-set processing, pacing, pause/resume/cancel, grep/extract, bounded results, CSV/JSON |
 | Scanner | 16 категорій, query/header/form/JSON insertion points, контрольовані captured POST, evidence/control, confidence, скасування, JSON/HTML/CSV |
 | Collaborator | Власний Java OAST-сервер DNS UDP/TCP, HTTP/HTTPS, SMTP/STARTTLS/SMTPS; Android-клієнт, приватні payload-и, polling, revoke, JSON |
-| Проєкти й діагностика | Явні локальні Keystore-encrypted snapshots, квоти, archive/delete; opt-in resource samples та JSON export |
+| Проєкти й діагностика | Проєкти-папки в `Documents/Sprig/projects`, захищені паролем (PBKDF2 + AES-GCM): відкриття після перезапуску, перейменування, імпорт (переміщення або копія), експорт із паролем чи без, видалення, перенесення старих Keystore-проєктів; opt-in resource samples та JSON export |
 | Браузер інспекції (0.3 Preview) | System WebView через локальний проксі без VPN, root і встановлення CA; довіра лише власному CA пристрою для точного хоста; без прямого fallback. [Деталі й межі](docs/BROWSER.md) |
 | Site map, match/replace (0.3 Preview) | Пасивне обмежене дерево origin/шляхів; до 32 впорядкованих правил заміни заголовків і тіл у scope; розкодований перегляд gzip/deflate/brotli |
 | Інструменти тестування (0.3 Preview) | JWT editor, request smuggling, DOM monitor, Param Miner, Sequencer, Comparer слів/рядків/байтів, session handling rules і макроси, content discovery, CSRF/clickjacking PoC, декларативні custom checks, OAST-перевірки через власний Collaborator, permessage-deflate і правила WebSocket, live journal проєкту — [docs/TOOLS.md](docs/TOOLS.md). JVM/Robolectric перевірки й одна сесія на планшеті з локальною фікстурою (Android 15); OAST, process death і телефонні екрани на пристрої не перевірялися |
@@ -75,13 +75,13 @@ CA-довіра залежить від клієнта. Для власного 
 
 ## WebSocket
 
-Tools → WebSocket. Захоплені ws/wss Upgrade-запити з’являються як сесії; для WSS клієнт має довіряти Sprig CA. Ручне Connect відкриває окрему ws/wss-сесію. Виберіть сесію, щоб надсилати UTF-8 text або binary hex. Hold data messages → черга → редагування, Forward або Drop. Ping/Pong обробляються під час перехоплення. Повні повідомлення можна повторити до вибраного сервера.
+Проксі → WebSockets → «Відкрити WebSocket» (або Інструменти → WebSocket). Захоплені ws/wss Upgrade-запити з’являються як сесії; для WSS клієнт має довіряти Sprig CA. Ручне Connect відкриває окрему ws/wss-сесію. Виберіть сесію, щоб надсилати UTF-8 text або binary hex. Hold data messages → черга → редагування, Forward або Drop. Ping/Pong обробляються під час перехоплення. Повні повідомлення можна повторити до вибраного сервера.
 
 Після handshake WebSocket передає сокети окремому обмеженому набору workers і звільняє HTTP admission. Історія — до 512 повідомлень / 8 MiB; capture до 64 KiB, editing до 256 KiB, повне повідомлення до 1 MiB. Скорочені captures явно позначені й не повторюються як повні. Компресія не погоджується. [Поведінка та межі WebSocket](docs/WEBSOCKET.md).
 
 ## Intruder
 
-HTTP history → Send to → Intruder, Repeater → Send to Intruder або Tools → Intruder. Позначте позиції парами `§value§`, виберіть режим і payload sets, перевірте кількість комбінацій, потім Start attack. Sniper/Battering ram використовують один набір; Pitchfork/Cluster bomb — окремий набір на кожну позицію.
+Проксі → HTTP history → запит → «Надіслати в Intruder», Repeater → «Надіслати в Intruder», Intruder у навігаційній панелі планшета або Інструменти → Intruder. Позначте позиції парами `§value§`, виберіть режим і payload sets, перевірте кількість комбінацій, потім Start attack. Sniper/Battering ram використовують один набір; Pitchfork/Cluster bomb — окремий набір на кожну позицію.
 
 Набори: UTF-8 списки, binary hex, числові діапазони; імпорт файлу й окремі впорядковані processing rules. Rate, limits and matching задає concurrency, pacing, deadline, request budget, retries, literal grep та RE2 extract. Results підтримує пошук, сортування, фільтри, evidence і повернення повного відновленого запиту в Repeater. Пауза зупиняє нові запити; Cancel закриває лише з’єднання цього запуску. Експорт JSON/CSV містить збережені результати та позначки скорочення/видалення.
 
@@ -89,7 +89,7 @@ HTTP history → Send to → Intruder, Repeater → Send to Intruder або Tool
 
 ## Scanner
 
-Tools → Scanner → seed URL → Categories / Input types / Limits → Start scan. Capture не запускає Scanner автоматично. Для авторизованої сесії передайте повний GET/POST через Send to → Scanner; Cookie/Authorization залишаються в пам’яті та не передаються на інший origin. POST вимагає окремого Enable stateful testing і збереження початкового URL.
+Scanner у навігаційній панелі планшета, Інструменти → Scanner або «Надіслати в сканер» із запиту в історії → seed URL → Categories / Input types / Limits → Start scan. Capture не запускає Scanner автоматично. Для авторизованої сесії передайте повний GET/POST через Send to → Scanner; Cookie/Authorization залишаються в пам’яті та не передаються на інший origin. POST вимагає окремого Enable stateful testing і збереження початкового URL.
 
 П’ять базових категорій увімкнено початково: headers/cookies, contextual reflection, SQL error differential, external redirect і credentialed CORS. Додаткові категорії: template arithmetic, CRLF header injection, forwarded-host reflection, OPTIONS/TRACE, повторюваний boolean differential, cache policy, disclosures, directory listing, CSRF forms, DOM observations і submission власного OAST callback. Query — початковий тип insertion; header/form/JSON-string налаштовуються явно. Евристики й відбитий текст не видаються за доведене виконання JavaScript, SQL чи підтверджений OAST callback.
 
@@ -97,7 +97,7 @@ Tools → Scanner → seed URL → Categories / Input types / Limits → Start s
 
 ## Collaborator
 
-Tools → Collaborator. Потрібен власний HTTPS management API, публічний DNS-домен і доступний сервер. Готова Java-серверна частина включена; публічне розгортання не виконувалося без даних VPS/домену.
+Інструменти → «Атаки й перевірки» → Collaborator. Потрібен власний HTTPS management API, публічний DNS-домен і доступний сервер. Готова Java-серверна частина включена; публічне розгортання не виконувалося без даних VPS/домену.
 
 [Інструкція сервера, DNS, TLS та API](docs/COLLABORATOR.md). Це власний протокол Sprig, не клієнт закритого сервісу PortSwigger.
 

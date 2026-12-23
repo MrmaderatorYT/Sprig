@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nav_overview">Огляд</string>
+    <string name="nav_target">Ціль</string>
+    <string name="nav_proxy">Проксі</string>
+    <string name="nav_intruder">Intruder</string>
+    <string name="nav_scanner">Сканер</string>
+
+    <string name="page_overview_subtitle">Захопіть трафік, потім перегляньте, змініть і повторіть його.</string>
+    <string name="page_proxy_subtitle">Усі запити, що проходять через Sprig. Перегляньте історію або затримайте запити перед відправленням.</string>
+    <string name="page_target_subtitle">Що ви тестуєте: захоплені сайти деревом і хости в scope.</string>
+    <string name="page_tools_subtitle">Згруповано за завданнями. Інструменти з позначкою «Надсилає запити» звертаються до цілі: використовуйте їх лише там, де вам дозволено тестувати.</string>
+
+    <string name="overview_waiting">ЧЕКАЮТЬ</string>
+    <string name="overview_steps_title">Перші кроки</string>
+    <string name="overview_steps_detail">Типовий перший сеанс. Позначки відображають те, що ви вже зробили; нічого не запускається само.</string>
+    <string name="step_capture_title">Захопіть трафік</string>
+    <string name="step_capture_detail">Відкрийте вбудований браузер (без налаштування) або почніть VPN-захоплення на цій сторінці, щоб бачити інші застосунки.</string>
+    <string name="step_https_title">Довірте сертифікат Sprig для інших застосунків</string>
+    <string name="step_https_detail">Потрібно лише, щоб читати HTTPS інших застосунків через VPN-захоплення. Вбудованому браузеру це не потрібно.</string>
+    <string name="step_history_title">Перегляньте HTTP-історію</string>
+    <string name="step_history_detail">Відкрийте запит, щоб побачити заголовки й тіло, а потім надішліть його в інший інструмент.</string>
+    <string name="step_history_action">Відкрити історію</string>
+    <string name="step_repeater_title">Змініть і повторіть у Repeater</string>
+    <string name="step_repeater_detail">Змінюйте щось одне за раз і порівнюйте відповіді.</string>
+    <string name="step_repeater_action">Відкрити Repeater</string>
+    <string name="step_scope_title">Визначте scope</string>
+    <string name="step_scope_detail">Перелічіть хости, які вам дозволено тестувати. Порожній scope означає інспекцію всіх хостів.</string>
+    <string name="step_scope_action">Відкрити «Ціль»</string>
+    <string name="step_state_done">Крок %1$d: виконано</string>
+    <string name="step_state_todo">Крок %1$d: ще не виконано</string>
+    <string name="step_state_optional">Крок %1$d: необов’язковий</string>
+
+    <string name="proxy_tab_history">HTTP-історія</string>
+    <string name="proxy_tab_rules">Пошук і заміна</string>
+    <string name="history_empty_detail">Відкрийте вбудований браузер або почніть VPN-захоплення й користуйтеся будь-яким застосунком. Запити з’являтимуться тут одразу.</string>
+    <plurals name="history_shown">
+        <item quantity="one">%1$s запит</item>
+        <item quantity="few">%1$s запити</item>
+        <item quantity="many">%1$s запитів</item>
+        <item quantity="other">%1$s запиту</item>
+    </plurals>
+    <string name="history_detail_empty">Виберіть запит, щоб побачити його тут.</string>
+    <string name="action_send_repeater">Надіслати в Repeater</string>
+    <string name="action_send_scanner">Надіслати в сканер</string>
+
+    <string name="target_empty_title">Сайтів ще немає</string>
+    <string name="target_scope_all">Scope: усі хости</string>
+    <plurals name="target_scope_hosts">
+        <item quantity="one">Scope: %1$d хост</item>
+        <item quantity="few">Scope: %1$d хости</item>
+        <item quantity="many">Scope: %1$d хостів</item>
+        <item quantity="other">Scope: %1$d хоста</item>
+    </plurals>
+    <string name="target_edit_scope">Змінити scope</string>
+    <string name="settings_scope_moved">Хости для аналізу HTTPS (scope) тепер на сторінці «Ціль», поруч із картою сайту.</string>
+
+    <string name="tools_group_attack">Атаки й перевірки</string>
+    <string name="tools_group_attack_detail">Надсилайте багато запитів або запускайте перевірки цілі, яку вам дозволено тестувати.</string>
+    <string name="tools_group_capture">Захоплення й проксі</string>
+    <string name="tools_group_capture_detail">Як отримати трафік у Sprig і змінювати його дорогою.</string>
+    <string name="tools_group_analyze">Аналіз</string>
+    <string name="tools_group_analyze_detail">Декодуйте, порівнюйте й досліджуйте дані, які вже маєте.</string>
+    <string name="tools_group_discover">Пошук прихованого</string>
+    <string name="tools_group_discover_detail">Шукайте файли, параметри й розбіжності парсерів, на які ніщо не посилається.</string>
+    <string name="tools_group_automate">Сесії й автоматизація</string>
+    <string name="tools_group_automate_detail">Підтримуйте вхід у систему й додавайте власні перевірки.</string>
+    <string name="tools_group_report">Звіти й PoC</string>
+    <string name="tools_group_report_detail">Перетворіть знахідку на сторінку, яку можна показати.</string>
+    <string name="tools_kind_passive">Пасивний · нічого не надсилає</string>
+    <string name="tools_kind_active">Надсилає запити</string>
+    <string name="tools_kind_local">На пристрої</string>
+    <string name="tools_when_prefix">Коли вживати: %1$s</string>
+    <string name="tools_help_for">Про інструмент %1$s</string>
+    <string name="tools_collaborator_title">Collaborator</string>
+    <string name="decoder_mode">Кодування</string>
+    <string name="tools_when_intruder">щоб перебрати багато значень в одному чи кількох місцях запиту: ID, імена користувачів, рядки для фазингу.</string>
+    <string name="tools_when_scanner">щоб отримати перший список імовірних проблем на дозволеній цілі, а потім підтвердити кожну в Repeater.</string>
+    <string name="tools_when_collaborator">щоб виявити «сліпі» вразливості, як-от підробку запитів на боці сервера, які не дають видимої відповіді.</string>
+    <string name="tools_when_browser">щоб швидко почати: переглядайте сайт, і його запити потраплять в історію без VPN і сертифіката.</string>
+    <string name="tools_when_websockets">коли сторінка обмінюється даними через ws:// або wss:// і ви хочете читати, затримувати чи повторювати повідомлення.</string>
+    <string name="tools_when_rules">щоб автоматично змінювати кожен відповідний запит або відповідь, наприклад заголовок у кожному запиті.</string>
+    <string name="tools_when_sitemap">щоб побачити, які хости й шляхи ви вже відвідали і що ще не досліджено.</string>
+    <string name="tools_when_decoder">коли значення схоже на закодоване (Base64, URL, hex) або потрібен хеш SHA-256.</string>
+    <string name="tools_when_comparer">щоб точно знайти різницю між двома відповідями, наприклад із навантаженням і без нього.</string>
+    <string name="tools_when_sequencer">щоб перевірити, чи можна вгадати сесійні токени.</string>
+    <string name="tools_when_jwt">коли запит містить JSON Web Token і ви хочете прочитати його або перевірити, як сервер його валідує.</string>
+    <string name="tools_when_discovery">щоб знайти сторінки й файли сайту, на які ніде немає посилань.</string>
+    <string name="tools_when_miner">щоб знайти вхідні дані, які запит приймає, хоча жодна сторінка їх не використовує.</string>
+    <string name="tools_when_smuggle">щоб перевірити, чи фронтенд-сервер і бекенд по-різному визначають довжину запиту.</string>
+    <string name="tools_when_session">коли тести виводять вас із системи: зберігайте cookies і поновлюйте сесію для Repeater, Intruder і сканера.</string>
+    <string name="tools_when_custom">щоб повторювати власну перевірку під час кожного сканування.</string>
+    <string name="tools_when_payload_runner">для короткого повільного списку значень в одному місці; для більших атак — Intruder.</string>
+    <string name="tools_when_poc">щоб показати знахідку CSRF або clickjacking як робочу сторінку.</string>
+</resources>

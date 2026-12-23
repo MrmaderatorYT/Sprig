@@ -38,6 +38,18 @@ public class ProductionWorkflowTest {
         return new CertificateAuthority(dir);
     }
 
+    /** A second browser screen could remove the process-wide proxy override under the first one. */
+    @Test public void openingTheBrowserAgainReturnsToTheSameScreen() {
+        try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            BrowserActivity.open(controller.get(), "https://target.test/a");
+            android.content.Intent next = Shadows.shadowOf(controller.get()).getNextStartedActivity();
+            assertEquals(BrowserActivity.class.getName(), next.getComponent().getClassName());
+            assertTrue((next.getFlags() & android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT) != 0);
+            assertEquals("https://target.test/a", next.getStringExtra(BrowserActivity.EXTRA_URL));
+            assertTrue(next.getBooleanExtra(BrowserActivity.EXTRA_LOAD, false));
+        }
+    }
+
     /** The SslError/SslCertificate unwrapping around this decision cannot be built under Robolectric and is device-verified only. */
     @Test public void browserAcceptsOnlyAnUnknownIssuerErrorForOwnLeafOfTheRequestedHost() throws Exception {
         CertificateAuthority own = authority("own"), other = authority("other");

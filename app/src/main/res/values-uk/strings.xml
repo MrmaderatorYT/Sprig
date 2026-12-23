@@ -8,7 +8,6 @@
     <string name="common_drop">Відхилити</string>
     <string name="common_wait">Зачекати</string>
     <string name="common_export">Експорт</string>
-    <string name="nav_traffic">Трафік</string>
     <string name="nav_intercept">Перехоплення</string>
     <string name="nav_repeater">Repeater</string>
     <string name="nav_tools">Інструменти</string>
@@ -67,7 +66,6 @@
     <string name="capture_start">Почати захоплення</string>
     <string name="sending">Надсилання…</string>
     <string name="send_request">Надіслати запит</string>
-    <string name="compare_identical">Обидва значення однакові.</string>
     <string name="fingerprint">SHA-256\n%1$s</string>
     <string name="completed_progress">Завершено: %1$d / %2$d</string>
     <string name="replay_stopped">Повторення зупинено</string>

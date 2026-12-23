@@ -12,7 +12,7 @@ import android.widget.TextView;
 import androidx.appcompat.app.AlertDialog;
 import com.ccs.sprig.R;
 import com.ccs.sprig.SprigApp;
-import com.google.android.material.bottomnavigation.BottomNavigationView;
+import com.google.android.material.navigation.NavigationBarView;
 import java.net.InetAddress;
 import java.security.Permission;
 import java.time.Duration;
@@ -86,7 +86,7 @@ public class PrivacyBoundaryTest {
         };
         System.setSecurityManager(guard);
         try(ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup()) {
-            MainActivity activity=controller.get();BottomNavigationView nav=find(activity.getWindow().getDecorView(),BottomNavigationView.class);
+            MainActivity activity=controller.get();NavigationBarView nav=find(activity.getWindow().getDecorView(),NavigationBarView.class);
             for(int i=0;i<nav.getMenu().size();i++){nav.setSelectedItemId(nav.getMenu().getItem(i).getItemId());idle();}
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
             assertEquals(0,attempts.get());assertFalse(emojiConfigured());

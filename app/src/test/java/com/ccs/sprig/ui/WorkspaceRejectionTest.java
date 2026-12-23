@@ -6,7 +6,7 @@ import android.widget.TextView;
 import androidx.lifecycle.ViewModelProvider;
 import com.ccs.sprig.R;
 import com.ccs.sprig.SprigApp;
-import com.google.android.material.bottomnavigation.BottomNavigationView;
+import com.google.android.material.navigation.NavigationBarView;
 import java.lang.reflect.Field;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -24,7 +24,7 @@ import static org.junit.Assert.*;
 public class WorkspaceRejectionTest {
     @Test public void repeaterRejectedBeforeDispatchRestoresSendButton()throws Exception{
         try(ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup()){
-            MainActivity activity=controller.get();View decor=activity.getWindow().getDecorView();BottomNavigationView navigation=find(decor,BottomNavigationView.class);assertNotNull(navigation);navigation.setSelectedItemId(navigation.getMenu().getItem(2).getItemId());
+            MainActivity activity=controller.get();View decor=activity.getWindow().getDecorView();NavigationBarView navigation=find(decor,NavigationBarView.class);assertNotNull(navigation);navigation.setSelectedItemId(103);
             ExecutorService work=(ExecutorService)get(activity,"work");CountDownLatch release=fill(work,4);
             try{View send=findText(decor,activity.getString(R.string.send_request));assertNotNull(send);send.performClick();assertTrue("Rejected request must be retryable",send.isEnabled());assertEquals(activity.getString(R.string.send_request),((TextView)send).getText().toString());assertFalse((boolean)get(activity,"replayBusy"));assertEquals(0,SprigApp.get().getStore().size());}finally{release.countDown();}
         }

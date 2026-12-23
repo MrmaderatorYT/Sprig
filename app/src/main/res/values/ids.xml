@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="sprig_navigation_rail" type="id" />
+    <item name="sprig_navigation_bar" type="id" />
+    <item name="sprig_navigation_frame" type="id" />
+    <item name="sprig_navigation_settings" type="id" />
+</resources>

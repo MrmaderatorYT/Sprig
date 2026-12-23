@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Top-level destinations. -->
+    <string name="nav_overview">Overview</string>
+    <string name="nav_target">Target</string>
+    <string name="nav_proxy">Proxy</string>
+    <string name="nav_intruder">Intruder</string>
+    <string name="nav_scanner">Scanner</string>
+
+    <string name="page_overview_subtitle">Capture traffic, then inspect, change and replay it.</string>
+    <string name="page_proxy_subtitle">Every request that passes through Sprig. Review the history, or hold requests before they leave.</string>
+    <string name="page_target_subtitle">What you are testing: captured sites as a tree, and the hosts in scope.</string>
+    <string name="page_tools_subtitle">Grouped by task. Tools marked “Sends requests” contact the target: use them only where you are allowed to test.</string>
+
+    <!-- Overview: getting started. -->
+    <string name="overview_waiting">WAITING</string>
+    <string name="overview_steps_title">Getting started</string>
+    <string name="overview_steps_detail">A typical first session. Marks follow what you have done; nothing runs on its own.</string>
+    <string name="step_capture_title">Capture traffic</string>
+    <string name="step_capture_detail">Open the built-in browser (no setup needed), or start VPN capture on this page to see other apps.</string>
+    <string name="step_https_title">Trust the Sprig certificate for other apps</string>
+    <string name="step_https_detail">Only needed to read HTTPS from other apps through VPN capture. The built-in browser does not need it.</string>
+    <string name="step_history_title">Review the HTTP history</string>
+    <string name="step_history_detail">Open a request to see its headers and body, then send it to another tool.</string>
+    <string name="step_history_action">Open history</string>
+    <string name="step_repeater_title">Change and resend in Repeater</string>
+    <string name="step_repeater_detail">Change one thing at a time and compare the responses.</string>
+    <string name="step_repeater_action">Open Repeater</string>
+    <string name="step_scope_title">Set the scope</string>
+    <string name="step_scope_detail">List the hosts you are allowed to test. An empty scope inspects every host.</string>
+    <string name="step_scope_action">Open Target</string>
+    <string name="step_state_done">Step %1$d: done</string>
+    <string name="step_state_todo">Step %1$d: not done yet</string>
+    <string name="step_state_optional">Step %1$d: optional</string>
+
+    <!-- Proxy. -->
+    <string name="proxy_tab_history">HTTP history</string>
+    <string name="proxy_tab_rules">Match and replace</string>
+    <string name="history_empty_detail">Open the built-in browser, or start VPN capture and use any app. Requests appear here as they happen.</string>
+    <plurals name="history_shown">
+        <item quantity="one">%1$s request</item>
+        <item quantity="other">%1$s requests</item>
+    </plurals>
+    <string name="history_detail_empty">Select a request to see it here.</string>
+    <string name="action_send_repeater">Send to Repeater</string>
+    <string name="action_send_scanner">Send to Scanner</string>
+
+    <!-- Target. -->
+    <string name="target_empty_title">No sites yet</string>
+    <string name="target_scope_all">Scope: every host</string>
+    <plurals name="target_scope_hosts">
+        <item quantity="one">Scope: %1$d host</item>
+        <item quantity="other">Scope: %1$d hosts</item>
+    </plurals>
+    <string name="target_edit_scope">Edit scope</string>
+    <string name="settings_scope_moved">The HTTPS host scope is now on the Target page, next to the site map.</string>
+
+    <!-- Tools catalog. -->
+    <string name="tools_group_attack">Attack and test</string>
+    <string name="tools_group_attack_detail">Send many requests or run checks against a target you are allowed to test.</string>
+    <string name="tools_group_capture">Capture and proxy</string>
+    <string name="tools_group_capture_detail">Get traffic into Sprig and adjust it on the way.</string>
+    <string name="tools_group_analyze">Analyze</string>
+    <string name="tools_group_analyze_detail">Decode, compare and examine data you already have.</string>
+    <string name="tools_group_discover">Find hidden things</string>
+    <string name="tools_group_discover_detail">Look for files, parameters and parser differences that nothing links to.</string>
+    <string name="tools_group_automate">Sessions and automation</string>
+    <string name="tools_group_automate_detail">Keep logins working and add your own checks.</string>
+    <string name="tools_group_report">Reports and proof of concept</string>
+    <string name="tools_group_report_detail">Turn a finding into a page you can show.</string>
+    <string name="tools_kind_passive">Passive · sends nothing</string>
+    <string name="tools_kind_active">Sends requests</string>
+    <string name="tools_kind_local">On this device</string>
+    <string name="tools_when_prefix">When to use: %1$s</string>
+    <string name="tools_help_for">About %1$s</string>
+    <string name="tools_collaborator_title">Collaborator</string>
+    <string name="decoder_mode">Encoding</string>
+    <string name="tools_when_intruder">to try many values in one or more places of a request: IDs, usernames, fuzz strings.</string>
+    <string name="tools_when_scanner">to get a first list of likely issues on an authorized target, then confirm each one in Repeater.</string>
+    <string name="tools_when_collaborator">to detect blind issues, such as server-side request forgery, that give no visible answer.</string>
+    <string name="tools_when_browser">to start quickly: browse a site and its requests land in history, with no VPN or certificate setup.</string>
+    <string name="tools_when_websockets">when a page talks over ws:// or wss:// and you want to read, hold or replay its messages.</string>
+    <string name="tools_when_rules">to change every matching request or response automatically, for example a header on each request.</string>
+    <string name="tools_when_sitemap">to see which hosts and paths you have reached and what has not been explored yet.</string>
+    <string name="tools_when_decoder">when a value looks encoded (Base64, URL, hex) or you need a SHA-256 hash.</string>
+    <string name="tools_when_comparer">to find exactly what differs between two responses, for example with and without a payload.</string>
+    <string name="tools_when_sequencer">to check whether session tokens could be guessed.</string>
+    <string name="tools_when_jwt">when a request carries a JSON Web Token and you want to read it or test how the server checks it.</string>
+    <string name="tools_when_discovery">to find pages and files on a site that are not linked anywhere.</string>
+    <string name="tools_when_miner">to find inputs a request accepts although no page uses them.</string>
+    <string name="tools_when_smuggle">to test whether a front-end server and the back end read request lengths differently.</string>
+    <string name="tools_when_session">when tests log you out: keep cookies and renew the session for Repeater, Intruder and Scanner.</string>
+    <string name="tools_when_custom">to repeat a check of your own on every scan.</string>
+    <string name="tools_when_payload_runner">for a short, slow list of values in one place; use Intruder for larger attacks.</string>
+    <string name="tools_when_poc">to show a cross-site request forgery or clickjacking finding as a working page.</string>
+</resources>

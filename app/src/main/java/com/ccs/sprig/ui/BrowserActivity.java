@@ -64,6 +64,8 @@ public final class BrowserActivity extends AppCompatActivity {
     /** Process-local continuity between browser visits; never written to disk by Sprig. */
     private static volatile String lastUrl = "";
     private static volatile boolean staleDataCleared;
+    /** Live screens, main thread only. The proxy override is process-wide, so only the last screen may remove it. */
+    private static int screens;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private WebView web;
@@ -78,8 +80,28 @@ public final class BrowserActivity extends AppCompatActivity {
     private ScriptHandler domScript;
     private boolean domListening;
 
+    /** Brings the existing browser forward with its page, or creates it. {@code url} may be null; a given one is opened. */
+    static void open(android.app.Activity from, String url) {
+        Intent intent = new Intent(from, BrowserActivity.class).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+        if (url != null) intent.putExtra(EXTRA_URL, url).putExtra(EXTRA_LOAD, true);
+        SprigNavigation.start(from, intent);
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (failed) {
+            failed = false;
+            notice.setTextColor(SprigViews.MUTED); notice.setText(R.string.browser_intro);
+            start();
+        }
+        String requested = urlFrom(intent);
+        if (requested.isEmpty()) return;
+        if (intent.getBooleanExtra(EXTRA_LOAD, false)) navigate(requested); else address.setText(requested);
+    }
+
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        screens++;
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         LinearLayout root = SprigViews.column(this);
         root.setBackgroundColor(SprigViews.BACKGROUND);
@@ -126,6 +148,7 @@ public final class BrowserActivity extends AppCompatActivity {
         pageHost.addView(notice, new FrameLayout.LayoutParams(-1, -2));
         root.addView(pageHost, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
+        SprigNavigation.attach(this, SprigNavigation.PROXY);
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override public void handleOnBackPressed() { if (web != null && web.canGoBack()) web.goBack(); else finish(); }
@@ -168,6 +191,8 @@ public final class BrowserActivity extends AppCompatActivity {
                 ProxyServer acquired = SprigApp.get().acquireProxy(PROXY_OWNER);
                 int port = acquired.getPort();
                 main.post(() -> { if (isDestroyed()) return; proxy = acquired; overrideProxy(port); });
+                // The first HTTPS page otherwise waits for this key; a failure here surfaces when that page needs it.
+                try { acquired.getAuthority().prepare(); } catch (Exception later) { /* retried on first use */ }
             } catch (Exception error) {
                 main.post(() -> { if (!isDestroyed()) fail(getString(R.string.browser_proxy_failed, message(error))); });
             }
@@ -471,6 +496,7 @@ public final class BrowserActivity extends AppCompatActivity {
     @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); }
 
     @Override protected void onDestroy() {
+        screens--;
         main.removeCallbacksAndMessages(null);
         if (web != null) {
             String url = web.getUrl();
@@ -479,7 +505,7 @@ public final class BrowserActivity extends AppCompatActivity {
             ((ViewGroup) web.getParent()).removeView(web);
             web.destroy(); web = null;
         }
-        if (isFinishing()) {
+        if (isFinishing() && screens == 0) {
             if (proxyOverridden) try { ProxyController.getInstance().clearProxyOverride(Runnable::run, () -> { }); } catch (RuntimeException ignored) { }
             // Stopping the listener closes sockets; keep that off the main thread.
             Thread release = new Thread(() -> SprigApp.get().releaseProxy(PROXY_OWNER), "sprig-browser-stop");

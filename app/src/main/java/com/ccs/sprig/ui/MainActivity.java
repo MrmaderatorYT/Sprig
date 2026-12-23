@@ -20,10 +20,8 @@ import android.os.Looper;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputFilter;
-import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextWatcher;
-import android.text.style.ForegroundColorSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -49,7 +47,8 @@ import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
-import com.google.android.material.bottomnavigation.BottomNavigationView;
+import com.google.android.material.navigation.NavigationBarView;
+import com.google.android.material.tabs.TabLayout;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.chip.Chip;
@@ -98,7 +97,10 @@ public final class MainActivity extends AppCompatActivity {
     private static final int MUTED = Color.rgb(157, 175, 161);
     private static final int ERROR = Color.rgb(255, 180, 171);
     private static final int AMBER = Color.rgb(238, 207, 151);
-    private static final int TRAFFIC = 101, INTERCEPT = 102, REPEATER = 103, TOOLS = 104, SETTINGS_TAB = 105;
+    private static final int OVERVIEW = SprigNavigation.OVERVIEW, PROXY = SprigNavigation.PROXY, REPEATER = SprigNavigation.REPEATER,
+            TOOLS = SprigNavigation.TOOLS, SETTINGS_TAB = SprigNavigation.SETTINGS, TARGET = SprigNavigation.TARGET;
+    /** Proxy sub-pages, in tab order. */
+    static final int HISTORY_TAB = 0, INTERCEPT_TAB = 1, WEBSOCKETS_TAB = 2, RULES_TAB = 3;
     private static final int VPN_PERMISSION = 701, EXPORT_HAR = 702, EXPORT_CA = 703, NOTIFICATIONS = 704;
     private static final int IMPORT_REQUEST = 705;
     private static final RepeaterWorkspace REPEATER_WORKSPACE=RepeaterWorkspace.INSTANCE;
@@ -126,9 +128,19 @@ public final class MainActivity extends AppCompatActivity {
         @Override public void run() { refreshCaptureState(); main.postDelayed(this, 1000); }
     };
     private FrameLayout content;
-    private BottomNavigationView navigation;
+    private NavigationBarView navigation;
+    private boolean rail;
+    private int proxyTab = HISTORY_TAB;
+    private TabLayout proxyTabs;
+    private FrameLayout proxyContent, detailPane;
+    private long selectedExchangeId;
+    private SiteMapPanel siteMap;
+    private Bundle siteMapState;
+    private TextView scopeSummary, waitingCount;
+    private MaterialButton settingsAction, emptyCaptureButton;
+    private final List<Runnable> stepRefreshers = new ArrayList<>();
     private TextView topStatus;
-    private int page = TRAFFIC;
+    private int page = OVERVIEW;
     private boolean resumed;
     private TextView captureTitle, captureSubtitle, requestCount, transferCount, trafficCount;
     private TextView proxySummary, proxyExplanation;
@@ -152,7 +164,7 @@ public final class MainActivity extends AppCompatActivity {
     private boolean replayBusy;
     private String lastReplayResponse = UiText.get(R.string.ui_send_a_request_to_inspect_the_response_here_f2e06);
     private String lastReplayMeta = UiText.get(R.string.ui_response_c4c92);
-    private String decoderInput = "", comparerLeft = "", comparerRight = "";
+    private String decoderInput = "";
     private int decoderMode;
     private PayloadRunner payloadRunner;
     /** Draft text remains process-local; Android saved-state parcels stay small. */
@@ -167,7 +179,7 @@ public final class MainActivity extends AppCompatActivity {
     public static void openRepeater(Context context,String url,byte[] raw,String protocol) {
         if(raw==null||raw.length>EDIT_LIMIT)throw new IllegalArgumentException(UiText.get(R.string.ui_repeater_editor_supports_complete_requests_up_to_1_mib_bbd61));
         REPLAY_HANDOFF.set(new ReplayHandoff(url,raw,protocol));
-        context.startActivity(new Intent(context,MainActivity.class).putExtra("open_repeater",true)
+        SprigNavigation.start(context,new Intent(context,MainActivity.class).putExtra("open_repeater",true)
                 .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT|Intent.FLAG_ACTIVITY_SINGLE_TOP));
     }
     private boolean consumeReplayHandoff(Intent intent) {
@@ -191,48 +203,55 @@ public final class MainActivity extends AppCompatActivity {
         controller.setAppearanceLightStatusBars(false);
         controller.setAppearanceLightNavigationBars(false);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        rail = SprigNavigation.useRail(this);
+        SprigNavigation.still(this);
         if (state != null) {
-            page = state.getInt("page", TRAFFIC);
+            page = state.getInt("page", OVERVIEW);
+            proxyTab = state.getInt("proxy_tab", HISTORY_TAB);
             query = state.getString("query", "");
             trafficFilter = state.getString("filter", "All");
-        }
+            siteMapState = state;
+        } else page = takeRequestedDestination(getIntent(), page);
+        if (page < OVERVIEW || page > TARGET) page = OVERVIEW;
         if (DRAFT.initialized) {
             repeaterUrl = DRAFT.url; repeaterRaw = DRAFT.request; decoderInput = DRAFT.decoder;
-            comparerLeft = DRAFT.left; comparerRight = DRAFT.right; decoderMode = DRAFT.decoderMode;
+            decoderMode = DRAFT.decoderMode;
             repeaterProtocol = DRAFT.protocol == null ? "AUTO" : DRAFT.protocol;
         }
         if(REPEATER_WORKSPACE.current()!=null)loadRepeaterTab();
         consumeReplayHandoff(getIntent());
-        LinearLayout root = column(); root.setBackgroundColor(BACKGROUND); root.setFocusableInTouchMode(true);
-        root.addView(buildHeader(), new LinearLayout.LayoutParams(-1, dp(76)));
+        LinearLayout column = column(); column.setBackgroundColor(BACKGROUND); column.setFocusableInTouchMode(true);
+        column.addView(buildHeader(), new LinearLayout.LayoutParams(-1, -2));
         content = new FrameLayout(this); content.setClipChildren(true); content.setClipToPadding(true);
-        root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
-        navigation = new BottomNavigationView(this);
-        navigation.setBackgroundColor(SURFACE);
-        navigation.setLabelVisibilityMode(BottomNavigationView.LABEL_VISIBILITY_LABELED);
-        navigation.setItemIconTintList(navColors()); navigation.setItemTextColor(navColors());
-        navigation.setItemActiveIndicatorColor(ColorStateList.valueOf(PRIMARY_DARK));
-        navigation.setItemIconSize(dp(22));
-        navigation.getMenu().add(0, TRAFFIC, 0, getString(R.string.nav_traffic)).setIcon(icon(GlyphDrawable.Kind.TRAFFIC, TEXT));
-        navigation.getMenu().add(0, INTERCEPT, 1, getString(R.string.nav_intercept)).setIcon(icon(GlyphDrawable.Kind.PAUSE, TEXT));
-        navigation.getMenu().add(0, REPEATER, 2, getString(R.string.nav_repeater)).setIcon(icon(GlyphDrawable.Kind.SEND, TEXT));
-        navigation.getMenu().add(0, TOOLS, 3, getString(R.string.nav_tools)).setIcon(icon(GlyphDrawable.Kind.TOOLS, TEXT));
-        navigation.getMenu().add(0, SETTINGS_TAB, 4, getString(R.string.nav_settings)).setIcon(icon(GlyphDrawable.Kind.SETTINGS, TEXT));
-        root.addView(navigation, new LinearLayout.LayoutParams(-1, -2));
-        ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
-            Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
-            Insets keyboard = insets.getInsets(WindowInsetsCompat.Type.ime());
-            v.setPadding(bars.left, bars.top, bars.right, 0);
-            navigation.setPadding(0, 0, 0, bars.bottom);
-            boolean typing = keyboard.bottom > bars.bottom;
-            navigation.setVisibility(typing ? View.GONE : View.VISIBLE);
-            content.setPadding(0, 0, 0, typing ? keyboard.bottom : 0);
-            return insets;
-        });
+        column.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+        navigation = SprigNavigation.create(this, rail, page, this::showDestination);
+        View root;
+        if (rail) {
+            // The rail takes the start-edge inset; this column keeps the top/end insets and lets content clear the keyboard.
+            root = SprigNavigation.frame(this, navigation, column);
+            ViewCompat.setOnApplyWindowInsetsListener(column, (v, insets) -> {
+                Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+                Insets keyboard = insets.getInsets(WindowInsetsCompat.Type.ime());
+                v.setPadding(bars.left, bars.top, bars.right, 0);
+                content.setPadding(0, 0, 0, Math.max(bars.bottom, keyboard.bottom));
+                return insets;
+            });
+        } else {
+            column.addView(navigation, new LinearLayout.LayoutParams(-1, -2));
+            root = column;
+            ViewCompat.setOnApplyWindowInsetsListener(column, (v, insets) -> {
+                Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+                Insets keyboard = insets.getInsets(WindowInsetsCompat.Type.ime());
+                v.setPadding(bars.left, bars.top, bars.right, 0);
+                navigation.setPadding(0, 0, 0, bars.bottom);
+                boolean typing = keyboard.bottom > bars.bottom;
+                navigation.setVisibility(typing ? View.GONE : View.VISIBLE);
+                content.setPadding(0, 0, 0, typing ? keyboard.bottom : 0);
+                return insets;
+            });
+        }
         setContentView(root);
-        root.requestFocus();
-        navigation.setOnItemSelectedListener(item -> { showPage(item.getItemId()); return true; });
-        navigation.setSelectedItemId(page);
+        column.requestFocus();
         showPage(page);
         if (!app().getPreferences().getBoolean(BetaNoticeDialog.ACKNOWLEDGED, false)
                 && getSupportFragmentManager().findFragmentByTag(BetaNoticeDialog.TAG) == null) {
@@ -240,9 +259,24 @@ public final class MainActivity extends AppCompatActivity {
         }
     }
 
+    /** A destination requested by the rail of a tool screen is applied once and removed, so recreation keeps the saved page. */
+    private static int takeRequestedDestination(Intent intent, int fallback) {
+        int requested = SprigNavigation.requested(intent, fallback);
+        if (intent != null) intent.removeExtra(SprigNavigation.EXTRA_DESTINATION);
+        return requested;
+    }
+
+    /** Shows a destination this window hosts; Intruder and Scanner have their own screens. */
+    boolean showDestination(int destination) {
+        if (!SprigNavigation.hostedByMain(destination) || destination < OVERVIEW || destination > TARGET) return false;
+        return destination == page || showPage(destination);
+    }
+
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);setIntent(intent);
-        if(consumeReplayHandoff(intent)){navigation.setSelectedItemId(REPEATER);showPage(REPEATER);}
+        if(consumeReplayHandoff(intent)){showPage(REPEATER);return;}
+        int requested=takeRequestedDestination(intent,-1);
+        if(requested!=-1)showPage(requested);
     }
 
     @Override protected void onStart() {
@@ -255,6 +289,7 @@ public final class MainActivity extends AppCompatActivity {
         }
         app().getStore().addListener(storeListener);
         app().getInterceptor().addListener(interceptListener);
+        if (siteMap != null) siteMap.start();
         main.post(statusTicker);
         refreshTraffic(); refreshIntercept();
     }
@@ -262,6 +297,7 @@ public final class MainActivity extends AppCompatActivity {
     @Override protected void onStop() {
         retainDraft();
         resumed = false; main.removeCallbacks(statusTicker);
+        if (siteMap != null) siteMap.stop();
         app().getStore().removeListener(storeListener);
         app().getInterceptor().removeListener(interceptListener);
         super.onStop();
@@ -272,54 +308,88 @@ public final class MainActivity extends AppCompatActivity {
         if (page == SETTINGS_TAB && proxySummary != null) refreshSystemProxy();
     }
 
-    @Override protected void onDestroy() { if (payloadRunner != null) payloadRunner.cancel(); main.removeCallbacksAndMessages(null); work.shutdownNow(); historyWork.shutdownNow();payloadWork.shutdownNow(); super.onDestroy(); }
+    @Override protected void onDestroy() { if (siteMap != null) siteMap.destroy(); if (payloadRunner != null) payloadRunner.cancel(); main.removeCallbacksAndMessages(null); work.shutdownNow(); historyWork.shutdownNow();payloadWork.shutdownNow(); super.onDestroy(); }
 
     @Override protected void onSaveInstanceState(@NonNull Bundle out) {
         retainDraft();
-        out.putInt("page", page); out.putString("query", query.substring(0, Math.min(query.length(), 200))); out.putString("filter", trafficFilter);
+        out.putInt("page", page); out.putInt("proxy_tab", proxyTab); out.putString("query", query.substring(0, Math.min(query.length(), 200))); out.putString("filter", trafficFilter);
+        if (siteMap != null) siteMap.save(out);
         super.onSaveInstanceState(out);
     }
 
     private View buildHeader() {
-        LinearLayout header = row(); header.setGravity(Gravity.CENTER_VERTICAL); header.setPadding(dp(22), dp(8), dp(22), dp(8));
+        LinearLayout header = row(); header.setGravity(Gravity.CENTER_VERTICAL); header.setPadding(dp(20), dp(8), dp(rail ? 20 : 8), dp(8)); header.setMinimumHeight(dp(64));
         TextView mark = text("", 20, PRIMARY); mark.setCompoundDrawablesWithIntrinsicBounds(icon(GlyphDrawable.Kind.SHIELD, PRIMARY), null, null, null);
-        mark.setGravity(Gravity.CENTER); mark.setPadding(dp(10), dp(10), dp(10), dp(10)); mark.setBackground(round(PRIMARY_DARK, 15));
+        mark.setGravity(Gravity.CENTER); mark.setPadding(dp(10), dp(10), dp(10), dp(10)); mark.setBackground(round(PRIMARY_DARK, 15)); mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         header.addView(mark, new LinearLayout.LayoutParams(dp(44), dp(44)));
         LinearLayout wordmark = column(); LinearLayout.LayoutParams words = new LinearLayout.LayoutParams(0, -2, 1); words.leftMargin = dp(12); header.addView(wordmark, words);
         TextView title = text("sprig", 27, TEXT); title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL)); title.setLetterSpacing(-0.025f); wordmark.addView(title);
         TextView caption = text(UiText.get(R.string.ui_network_workspace_90fef), 9, MUTED); caption.setLetterSpacing(0.17f); wordmark.addView(caption);
         topStatus = label(getString(R.string.capture_offline), MUTED); topStatus.setPadding(dp(10), dp(6), dp(10), dp(6)); topStatus.setBackground(round(SURFACE_HIGH, 30));
-        header.addView(topStatus); return header;
+        header.addView(topStatus);
+        if (!rail) {
+            // Settings sits in the top bar on phones: the bottom bar keeps five task destinations.
+            settingsAction = iconButton(GlyphDrawable.Kind.SETTINGS, getString(R.string.nav_settings)); settingsAction.setId(R.id.sprig_navigation_settings);
+            settingsAction.setOnClickListener(v -> showPage(SETTINGS_TAB));
+            LinearLayout.LayoutParams gear = new LinearLayout.LayoutParams(dp(48), dp(48)); gear.leftMargin = dp(4); header.addView(settingsAction, gear);
+        }
+        return header;
     }
 
-    private void showPage(int next) {
-        if(!captureRepeater())return; page = next;
-        captureTitle = captureSubtitle = requestCount = transferCount = trafficCount = null;
-        proxySummary = proxyExplanation = null;
-        trafficAdapter = null; trafficEmpty = null; captureButton = null; pendingContainer = null; interceptCount = null;
-        urlEditor = requestEditor = null; protocolEditor = null; replayResponse = replayMeta = null; replayButton = null;
+    private boolean showPage(int next) {
+        if(!captureRepeater())return false; page = next;
+        clearPageViews();
         content.removeAllViews();
         switch (next) {
-            case INTERCEPT: content.addView(buildIntercept()); break;
+            case PROXY: content.addView(buildProxy()); break;
+            case TARGET: content.addView(buildTarget()); break;
             case REPEATER: content.addView(buildRepeater()); break;
             case TOOLS: content.addView(buildTools()); break;
             case SETTINGS_TAB: content.addView(buildSettings()); break;
-            default: content.addView(buildTraffic());
+            default: page = OVERVIEW; content.addView(buildOverview());
         }
         if (content.getChildCount() != 0) content.getChildAt(0).setLayoutParams(new FrameLayout.LayoutParams(-1, -1));
+        SprigNavigation.select(navigation, page);
+        if (settingsAction != null) { boolean settings = page == SETTINGS_TAB; settingsAction.setIconTint(ColorStateList.valueOf(settings ? PRIMARY : MUTED)); settingsAction.setBackgroundTintList(ColorStateList.valueOf(settings ? PRIMARY_DARK : Color.TRANSPARENT)); settingsAction.setSelected(settings); }
         content.setAlpha(0.35f); content.animate().alpha(1f).setDuration(150).start();
         refreshCaptureState(); refreshTraffic(); refreshIntercept();
+        return true;
     }
 
-    private View buildTraffic() {
-        LinearLayout body = column(); body.setPadding(dp(20), dp(2), dp(20), 0);
+    private void clearPageViews() {
+        captureTitle = captureSubtitle = requestCount = transferCount = trafficCount = waitingCount = scopeSummary = null;
+        proxySummary = proxyExplanation = null;
+        trafficAdapter = null; trafficEmpty = null; captureButton = null; emptyCaptureButton = null; pendingContainer = null; interceptCount = null;
+        proxyTabs = null; proxyContent = null; detailPane = null; stepRefreshers.clear();
+        urlEditor = requestEditor = null; protocolEditor = null; replayResponse = replayMeta = null; replayButton = null;
+        if (siteMap != null) { siteMapState = new Bundle(); siteMap.save(siteMapState); siteMap.destroy(); siteMap = null; }
+    }
+
+    /** Content width without the rail; two panes fit from about 700dp. */
+    private int contentWidthDp() { return getResources().getConfiguration().screenWidthDp - (rail ? Math.round(SprigNavigation.railWidth(this) / getResources().getDisplayMetrics().density) : 0); }
+    private boolean wide() { return contentWidthDp() >= 700; }
+
+    private View buildOverview() {
+        LinearLayout body = scrollColumn(); addPageTitle(body, getString(R.string.nav_overview), getString(R.string.page_overview_subtitle));
+        View capture = captureCard(), metrics = metricsRow(), steps = stepsCard();
+        if (wide()) {
+            LinearLayout columns = row(); columns.setBaselineAligned(false);
+            LinearLayout left = column(); left.addView(capture); left.addView(metrics);
+            columns.addView(left, new LinearLayout.LayoutParams(0, -2, 1));
+            LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(0, -2, 1); right.leftMargin = dp(16); columns.addView(steps, right);
+            body.addView(columns);
+        } else { body.addView(capture); body.addView(metrics); body.addView(steps); }
+        return asScroll(body);
+    }
+
+    private View captureCard() {
         MaterialCardView capture = card(PRIMARY_DARK, 24);
         LinearLayout box = column(); box.setPadding(dp(18), dp(17), dp(18), dp(15));
         LinearLayout top = row(); top.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout labels = column(); captureTitle = text(getString(R.string.capture_ready), 20, PRIMARY); captureTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL)); labels.addView(captureTitle);
         captureSubtitle = text(getString(R.string.capture_no_root), 12, Color.rgb(171, 203, 179)); addMargin(labels, captureSubtitle, 5);
         top.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView shield = text("", 24, PRIMARY); shield.setCompoundDrawablesWithIntrinsicBounds(icon(GlyphDrawable.Kind.SHIELD, PRIMARY), null, null, null); top.addView(shield);
+        TextView shield = text("", 24, PRIMARY); shield.setCompoundDrawablesWithIntrinsicBounds(icon(GlyphDrawable.Kind.SHIELD, PRIMARY), null, null, null); shield.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO); top.addView(shield);
         box.addView(top);
         Set<String> selected = new HashSet<>(app().getPreferences().getStringSet("selected_apps", Collections.emptySet()));
         selected.remove(getPackageName());
@@ -330,40 +400,199 @@ public final class MainActivity extends AppCompatActivity {
         TextView selectionHint = text(getString(R.string.capture_apps_hint), 11, Color.rgb(171, 203, 179));
         selectionHint.setLineSpacing(dp(2), 1); addMargin(box, selectionHint, 4);
         captureButton = button(getString(R.string.capture_start), GlyphDrawable.Kind.PLAY, true); captureButton.setOnClickListener(v -> toggleCapture());
-        addMargin(box, captureButton, 12); capture.addView(box); body.addView(capture);
+        addMargin(box, captureButton, 12); capture.addView(box); return capture;
+    }
 
-        LinearLayout metrics = row(); metrics.setPadding(dp(3), dp(15), dp(3), dp(12));
-        requestCount = text("0", 19, TEXT); transferCount = text("0 B", 19, TEXT);
+    private View metricsRow() {
+        LinearLayout metrics = row(); metrics.setPadding(dp(3), dp(15), dp(3), dp(12)); metrics.setGravity(Gravity.CENTER_VERTICAL);
+        requestCount = text("0", 19, TEXT); transferCount = text("0 B", 19, TEXT); waitingCount = text("0", 19, TEXT);
         metrics.addView(metric(requestCount, UiText.get(R.string.ui_requests_59a5e)), new LinearLayout.LayoutParams(0, -2, 1));
-        View divider = new View(this); divider.setBackgroundColor(OUTLINE); LinearLayout.LayoutParams div = new LinearLayout.LayoutParams(dp(1), dp(30)); div.leftMargin = dp(14); div.rightMargin = dp(22); metrics.addView(divider, div);
+        metrics.addView(divider());
         metrics.addView(metric(transferCount, UiText.get(R.string.ui_transferred_e9afe)), new LinearLayout.LayoutParams(0, -2, 1));
-        body.addView(metrics);
+        metrics.addView(divider());
+        metrics.addView(metric(waitingCount, getString(R.string.overview_waiting)), new LinearLayout.LayoutParams(0, -2, 1));
+        return metrics;
+    }
 
+    private View divider() { View divider = new View(this); divider.setBackgroundColor(OUTLINE); LinearLayout.LayoutParams div = new LinearLayout.LayoutParams(dp(1), dp(30)); div.leftMargin = dp(12); div.rightMargin = dp(16); divider.setLayoutParams(div); return divider; }
+
+    private interface Check { boolean done(); }
+
+    /** Beginner checklist. Each mark reads real state (capture, history, Repeater, scope) and refreshes with the status ticker. */
+    private View stepsCard() {
+        MaterialCardView card = card(SURFACE, 22); LinearLayout box = column(); box.setPadding(dp(18), dp(18), dp(18), dp(8));
+        TextView title = text(getString(R.string.overview_steps_title), 18, TEXT); title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL)); box.addView(title);
+        TextView hint = text(getString(R.string.overview_steps_detail), 12, MUTED); hint.setLineSpacing(dp(2), 1); addMargin(box, hint, 5);
+        addStep(box, 1, R.string.step_capture_title, R.string.step_capture_detail, R.string.tools_browser_open, () -> BrowserActivity.open(this, null), () -> CaptureVpnService.isRunning() || app().getStore().size() > 0);
+        addStep(box, 2, R.string.step_https_title, R.string.step_https_detail, R.string.ui_certificate_setup_5b9f5, this::showCertificateSetup, null);
+        addStep(box, 3, R.string.step_history_title, R.string.step_history_detail, R.string.step_history_action, () -> { proxyTab = HISTORY_TAB; showPage(PROXY); }, () -> app().getStore().size() > 0);
+        addStep(box, 4, R.string.step_repeater_title, R.string.step_repeater_detail, R.string.step_repeater_action, () -> showPage(REPEATER), this::repeaterHasResponse);
+        addStep(box, 5, R.string.step_scope_title, R.string.step_scope_detail, R.string.step_scope_action, () -> showPage(TARGET), () -> !app().getPreferences().getString("scope", "").trim().isEmpty());
+        card.addView(box); card.setLayoutParams(spaced(-1, -2, wide() ? 0 : 8)); return card;
+    }
+
+    private void addStep(LinearLayout parent, int number, int title, int detail, int action, Runnable open, Check check) {
+        LinearLayout step = row(); step.setGravity(Gravity.TOP); step.setPadding(0, dp(14), 0, 0);
+        TextView mark = text(String.valueOf(number), 13, MUTED); mark.setGravity(Gravity.CENTER); mark.setBackground(round(SURFACE_HIGH, 16));
+        step.addView(mark, new LinearLayout.LayoutParams(dp(32), dp(32)));
+        LinearLayout words = column(); LinearLayout.LayoutParams wordsParams = new LinearLayout.LayoutParams(0, -2, 1); wordsParams.leftMargin = dp(14); step.addView(words, wordsParams);
+        words.addView(text(getString(title), 15, TEXT));
+        TextView description = text(getString(detail), 12, MUTED); description.setLineSpacing(dp(2), 1); addMargin(words, description, 4);
+        MaterialButton go = textButton(getString(action)); go.setTextColor(PRIMARY); go.setOnClickListener(v -> open.run());
+        words.addView(go, new LinearLayout.LayoutParams(-2, -2));
+        parent.addView(step);
+        Runnable refresh = () -> {
+            boolean done = check != null && check.done();
+            mark.setText(done ? "" : String.valueOf(number)); mark.setTextColor(done ? PRIMARY : MUTED);
+            mark.setCompoundDrawablesWithIntrinsicBounds(done ? icon(GlyphDrawable.Kind.CHECK, PRIMARY) : null, null, null, null);
+            mark.setPadding(done ? dp(4) : 0, 0, 0, 0);
+            mark.setBackground(round(done ? PRIMARY_DARK : SURFACE_HIGH, 16));
+            mark.setContentDescription(getString(check == null ? R.string.step_state_optional : done ? R.string.step_state_done : R.string.step_state_todo, number));
+        };
+        refresh.run(); stepRefreshers.add(refresh);
+    }
+
+    private boolean repeaterHasResponse() { for (RepeaterWorkspace.Tab tab : REPEATER_WORKSPACE.tabs()) if (!tab.response.isEmpty()) return true; return false; }
+
+    /** Proxy: HTTP history, interception, WebSockets and match-and-replace as sub-pages, as in desktop proxy tools. */
+    private View buildProxy() {
+        LinearLayout body = column(); body.setPadding(dp(20), dp(6), dp(20), 0);
+        addCompactTitle(body, getString(R.string.nav_proxy), getString(R.string.page_proxy_subtitle));
+        proxyTabs = new TabLayout(this); proxyTabs.setTabMode(TabLayout.MODE_SCROLLABLE); proxyTabs.setTabGravity(TabLayout.GRAVITY_START);
+        proxyTabs.setBackgroundColor(BACKGROUND); proxyTabs.setSelectedTabIndicatorColor(PRIMARY); proxyTabs.setTabTextColors(MUTED, PRIMARY);
+        proxyTabs.setTabIndicatorFullWidth(false);
+        for (String name : new String[]{getString(R.string.proxy_tab_history), getString(R.string.nav_intercept), getString(R.string.ws_title), getString(R.string.proxy_tab_rules)})
+            proxyTabs.addTab(proxyTabs.newTab().setText(name), false);
+        addMargin(body, proxyTabs, 6);
+        proxyContent = new FrameLayout(this);
+        body.addView(proxyContent, new LinearLayout.LayoutParams(-1, 0, 1));
+        int initial = Math.max(HISTORY_TAB, Math.min(RULES_TAB, proxyTab));
+        TabLayout.Tab selected = proxyTabs.getTabAt(initial); if (selected != null) selected.select();
+        proxyTabs.addOnTabSelectedListener(new TabLayout.OnTabSelectedListener() {
+            @Override public void onTabSelected(TabLayout.Tab tab) { showProxyTab(tab.getPosition()); }
+            @Override public void onTabUnselected(TabLayout.Tab tab) { }
+            @Override public void onTabReselected(TabLayout.Tab tab) { }
+        });
+        showProxyTab(initial);
+        return body;
+    }
+
+    private void showProxyTab(int tab) {
+        if (proxyContent == null) return;
+        proxyTab = Math.max(HISTORY_TAB, Math.min(RULES_TAB, tab));
+        trafficAdapter = null; trafficEmpty = null; trafficCount = null; emptyCaptureButton = null; pendingContainer = null; interceptCount = null; detailPane = null;
+        proxyContent.removeAllViews();
+        View view = proxyTab == INTERCEPT_TAB ? buildIntercept() : proxyTab == WEBSOCKETS_TAB ? toolPage(ToolCatalog.WEBSOCKETS)
+                : proxyTab == RULES_TAB ? toolPage(ToolCatalog.RULES) : buildHistory();
+        proxyContent.addView(view, new FrameLayout.LayoutParams(-1, -1));
+        refreshCaptureState(); refreshTraffic(); refreshIntercept();
+    }
+
+    private View buildHistory() {
+        LinearLayout list = column(); list.setPadding(0, dp(10), 0, 0);
         LinearLayout title = row(); title.setGravity(Gravity.CENTER_VERTICAL);
-        TextView heading = text(UiText.get(R.string.ui_http_history_fa4b5), 19, TEXT); heading.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL)); title.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
-        trafficCount = label("0", MUTED); title.addView(trafficCount);
-        MaterialButton export = iconButton(GlyphDrawable.Kind.EXPORT, UiText.get(R.string.ui_export_har_f7172)); export.setOnClickListener(v -> exportHar()); title.addView(export, new LinearLayout.LayoutParams(dp(42), dp(42)));
-        MaterialButton clear = iconButton(GlyphDrawable.Kind.TRASH, UiText.get(R.string.ui_clear_history_53b51)); clear.setOnClickListener(v -> confirmClear()); title.addView(clear, new LinearLayout.LayoutParams(dp(42), dp(42)));
-        body.addView(title);
+        // The tab already names the list; this line says how many requests the current filter shows.
+        trafficCount = text(getResources().getQuantityString(R.plurals.history_shown, 0, "0"), 14, MUTED); title.addView(trafficCount, new LinearLayout.LayoutParams(0, -2, 1));
+        MaterialButton export = iconButton(GlyphDrawable.Kind.EXPORT, UiText.get(R.string.ui_export_har_f7172)); export.setOnClickListener(v -> exportHar()); title.addView(export, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        MaterialButton clear = iconButton(GlyphDrawable.Kind.TRASH, UiText.get(R.string.ui_clear_history_53b51)); clear.setOnClickListener(v -> confirmClear()); title.addView(clear, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        list.addView(title);
         TextInputLayout search = field(getString(R.string.workflow_search_history), false, 1);
         search.setHintEnabled(false); search.getEditText().setHint(getString(R.string.workflow_search_history)); search.getEditText().setTextSize(13);
         search.setStartIconDrawable(icon(GlyphDrawable.Kind.SEARCH, MUTED)); search.setStartIconTintList(ColorStateList.valueOf(MUTED));
         search.getEditText().setFilters(new InputFilter[]{new InputFilter.LengthFilter(200)});search.getEditText().setText(query); watch(search.getEditText(), value -> { query = value; refreshTraffic(); });
-        body.addView(search, new LinearLayout.LayoutParams(-1, dp(53)));
-
+        addMargin(list, search, 4);
         HorizontalScrollView filters = new HorizontalScrollView(this); filters.setHorizontalScrollBarEnabled(false);
         ChipGroup group = new ChipGroup(this); group.setSingleSelection(true); group.setSelectionRequired(true);
         for (String name : new String[]{"All", "HTTPS", "Errors"}) {
             Chip chip = chip("All".equals(name) ? getString(R.string.filter_all) : "Errors".equals(name) ? getString(R.string.filter_errors) : name); chip.setChecked(name.equals(trafficFilter)); group.addView(chip);
             chip.setOnCheckedChangeListener((b, checked) -> { if (checked) { trafficFilter = name; refreshTraffic(); } });
         }
-        filters.addView(group); LinearLayout.LayoutParams f = new LinearLayout.LayoutParams(-1, dp(45)); f.topMargin = dp(2); body.addView(filters, f);
+        filters.addView(group); LinearLayout.LayoutParams f = new LinearLayout.LayoutParams(-1, -2); f.topMargin = dp(2); list.addView(filters, f);
         FrameLayout history = new FrameLayout(this);
-        RecyclerView list = new RecyclerView(this); list.setLayoutManager(new LinearLayoutManager(this)); list.setClipToPadding(false); list.setPadding(0, 0, 0, dp(12));
-        trafficAdapter = new TrafficAdapter(); list.setAdapter(trafficAdapter); list.setItemAnimator(null); history.addView(list, new FrameLayout.LayoutParams(-1, -1));
-        trafficEmpty = empty(GlyphDrawable.Kind.TRAFFIC, UiText.get(R.string.ui_a_clear_view_of_every_request_b3742), UiText.get(R.string.ui_start_a_capture_then_open_a_browser_or_an_app_nhttp_req_275d9));
-        history.addView(trafficEmpty, new FrameLayout.LayoutParams(-1, -1)); body.addView(history, new LinearLayout.LayoutParams(-1, 0, 1));
+        RecyclerView recycler = new RecyclerView(this); recycler.setLayoutManager(new LinearLayoutManager(this)); recycler.setClipToPadding(false); recycler.setPadding(0, 0, 0, dp(12));
+        trafficAdapter = new TrafficAdapter(); recycler.setAdapter(trafficAdapter); recycler.setItemAnimator(null); history.addView(recycler, new FrameLayout.LayoutParams(-1, -1));
+        MaterialButton browse = button(getString(R.string.tools_browser_open), GlyphDrawable.Kind.GLOBE, true); browse.setOnClickListener(v -> BrowserActivity.open(this, null));
+        emptyCaptureButton = button(getString(R.string.capture_start), GlyphDrawable.Kind.PLAY, false); emptyCaptureButton.setOnClickListener(v -> { if (!CaptureVpnService.isRunning()) toggleCapture(); });
+        ScrollView emptyScroll = new ScrollView(this); emptyScroll.setFillViewport(true);
+        emptyScroll.addView(empty(GlyphDrawable.Kind.TRAFFIC, UiText.get(R.string.ui_a_clear_view_of_every_request_b3742), getString(R.string.history_empty_detail), browse, emptyCaptureButton));
+        trafficEmpty = emptyScroll;
+        history.addView(trafficEmpty, new FrameLayout.LayoutParams(-1, -1)); list.addView(history, new LinearLayout.LayoutParams(-1, 0, 1));
+        selectedExchangeId = 0;
+        if (!wide()) return list;
+        // Tablet: the list and the selected request/response sit side by side instead of a dialog.
+        LinearLayout split = row(); split.setBaselineAligned(false);
+        split.addView(list, new LinearLayout.LayoutParams(0, -1, 1));
+        MaterialCardView paneCard = card(SURFACE, 20); detailPane = new FrameLayout(this); paneCard.addView(detailPane, new FrameLayout.LayoutParams(-1, -1));
+        LinearLayout.LayoutParams pane = new LinearLayout.LayoutParams(0, -1, 1.25f); pane.leftMargin = dp(16); pane.topMargin = dp(10); pane.bottomMargin = dp(12);
+        split.addView(paneCard, pane);
+        TextView hint = text(getString(R.string.history_detail_empty), 13, MUTED); hint.setGravity(Gravity.CENTER); hint.setPadding(dp(24), dp(24), dp(24), dp(24));
+        detailPane.addView(hint, new FrameLayout.LayoutParams(-1, -1));
+        return split;
+    }
+
+    /** Target: the passive site map built from history and the hosts in scope. */
+    private View buildTarget() {
+        LinearLayout body = column(); body.setPadding(dp(20), dp(6), dp(20), 0);
+        addCompactTitle(body, getString(R.string.nav_target), getString(R.string.page_target_subtitle));
+        siteMap = new SiteMapPanel(this, siteMapState, this::refreshScopeSummary);
+        if (resumed) siteMap.start();
+        if (wide()) {
+            LinearLayout split = row(); split.setBaselineAligned(false);
+            split.addView(siteMap.view(), new LinearLayout.LayoutParams(0, -1, 3));
+            ScrollView side = new ScrollView(this); LinearLayout sideBody = column(); sideBody.setPadding(0, 0, 0, dp(24)); sideBody.addView(scopeEditor(null)); side.addView(sideBody);
+            LinearLayout.LayoutParams sideParams = new LinearLayout.LayoutParams(0, -1, 2); sideParams.leftMargin = dp(16); split.addView(side, sideParams);
+            LinearLayout.LayoutParams splitParams = new LinearLayout.LayoutParams(-1, 0, 1); splitParams.topMargin = dp(12); body.addView(split, splitParams);
+        } else {
+            LinearLayout scopeRow = row(); scopeRow.setGravity(Gravity.CENTER_VERTICAL);
+            scopeSummary = text("", 13, PRIMARY); scopeRow.addView(scopeSummary, new LinearLayout.LayoutParams(0, -2, 1));
+            MaterialButton edit = textButton(getString(R.string.target_edit_scope)); edit.setTextColor(PRIMARY); edit.setOnClickListener(v -> editScope()); scopeRow.addView(edit);
+            addMargin(body, scopeRow, 6);
+            LinearLayout.LayoutParams mapParams = new LinearLayout.LayoutParams(-1, 0, 1); mapParams.topMargin = dp(6); body.addView(siteMap.view(), mapParams);
+        }
+        refreshScopeSummary();
         return body;
+    }
+
+    /** Scope editor (moved here from Settings). {@code saved} runs after a valid save, for example to close a dialog. */
+    private View scopeEditor(Runnable saved) {
+        MaterialCardView scope = card(SURFACE, 20); LinearLayout scopeBody = column(); scopeBody.setPadding(dp(18), dp(17), dp(18), dp(17)); scopeBody.addView(text(UiText.get(R.string.ui_https_host_scope_a60b1), 16, TEXT));
+        if (saved == null) { scopeSummary = text("", 12, PRIMARY); addMargin(scopeBody, scopeSummary, 6); }
+        TextView explanation = text(UiText.get(R.string.ui_one_host_or_domain_per_line_leave_empty_to_inspect_ever_a71b5), 12, MUTED); explanation.setLineSpacing(dp(2), 1); addMargin(scopeBody, explanation, 7);
+        TextInputLayout hosts = field("example.com\napi.example.org", false, 4); hosts.getEditText().setText(app().getPreferences().getString("scope", "")); addMargin(scopeBody, hosts, 12);
+        MaterialButton save = textButton(UiText.get(R.string.ui_save_scope_c39b7)); save.setOnClickListener(v -> {
+            String value = hosts.getEditText().getText().toString().trim();
+            try {
+                for (String host : value.split("[\\s,]+")) { if (host.isEmpty()) continue; CertificateAuthority.normalizeHost(host.startsWith("*.") ? host.substring(2) : host); }
+                app().getPreferences().edit().putString("scope", value).apply(); app().applySettings(); hosts.setError(null); toast(UiText.get(R.string.ui_host_scope_saved_1d731));
+                refreshScopeSummary(); for (Runnable step : stepRefreshers) step.run();
+                if (saved != null) saved.run();
+            } catch (Exception error) { hosts.setError(message(error)); }
+        }); scopeBody.addView(save);
+        TextView restart = text(UiText.get(R.string.ui_app_selection_and_quic_changes_apply_to_the_next_captur_b22ab), 11, MUTED); restart.setLineSpacing(dp(2), 1); addMargin(scopeBody, restart, 6);
+        scope.addView(scopeBody); return scope;
+    }
+
+    private void editScope() {
+        final androidx.appcompat.app.AlertDialog[] dialog = new androidx.appcompat.app.AlertDialog[1];
+        LinearLayout box = column(); box.setPadding(dp(16), dp(8), dp(16), 0); box.addView(scopeEditor(() -> { if (dialog[0] != null) dialog[0].dismiss(); }));
+        ScrollView scroll = new ScrollView(this); scroll.addView(box);
+        dialog[0] = new MaterialAlertDialogBuilder(this).setView(scroll).setNegativeButton(getString(R.string.common_close), null).show();
+    }
+
+    /** Counts scope entries with a single pass, without splitting the stored text. */
+    private void refreshScopeSummary() {
+        if (scopeSummary == null) return;
+        String scope = app().getPreferences().getString("scope", "");
+        int count = 0; boolean inside = false;
+        for (int i = 0; i < scope.length(); i++) { char c = scope.charAt(i); boolean separator = Character.isWhitespace(c) || c == ','; if (!separator && !inside) count++; inside = !separator; }
+        scopeSummary.setText(count == 0 ? getString(R.string.target_scope_all) : getResources().getQuantityString(R.plurals.target_scope_hosts, count, count));
+    }
+
+    /** One tool explained and opened from a Proxy sub-page. */
+    private View toolPage(ToolCatalog.Tool tool) {
+        LinearLayout body = column(); body.setPadding(0, dp(14), 0, dp(30));
+        body.addView(toolCard(tool));
+        return asScroll(body);
     }
 
     private LinearLayout metric(TextView value, String title) {
@@ -371,7 +600,8 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void refreshTraffic() {
-        if(isDestroyed()||trafficAdapter==null&&requestCount==null)return;
+        if(isDestroyed())return;
+        if(trafficAdapter==null){if(requestCount!=null)requestCount.setText(java.text.NumberFormat.getIntegerInstance().format(app().getStore().size()));return;}
         historyGeneration++;historySearchDirty=true;if(historySearchTask!=null)return;
         historySearchTask=()->{
             historySearchTask=null;
@@ -380,7 +610,7 @@ public final class MainActivity extends AppCompatActivity {
             if(!UiWorkQueue.submit(historyWork,()->{
                 List<Exchange> all=app().getStore().snapshot();List<Exchange> filtered=HistorySearch.filter(all,needle,filter);
                 androidx.recyclerview.widget.DiffUtil.DiffResult diff=androidx.recyclerview.widget.DiffUtil.calculateDiff(new HistoryDiff(before,filtered),false);
-                onMain(()->{historySearchBusy=false;if(generation==historyGeneration&&trafficAdapter==adapter){adapter.submit(filtered,diff);if(requestCount!=null)requestCount.setText(java.text.NumberFormat.getIntegerInstance().format(all.size()));if(trafficCount!=null)trafficCount.setText(java.text.NumberFormat.getIntegerInstance().format(filtered.size()));if(trafficEmpty!=null)trafficEmpty.setVisibility(filtered.isEmpty()?View.VISIBLE:View.GONE);}if(historySearchDirty)refreshTraffic();});
+                onMain(()->{historySearchBusy=false;if(generation==historyGeneration&&trafficAdapter==adapter){adapter.submit(filtered,diff);if(requestCount!=null)requestCount.setText(java.text.NumberFormat.getIntegerInstance().format(all.size()));if(trafficCount!=null)trafficCount.setText(getResources().getQuantityString(R.plurals.history_shown,filtered.size(),java.text.NumberFormat.getIntegerInstance().format(filtered.size())));if(trafficEmpty!=null)trafficEmpty.setVisibility(filtered.isEmpty()?View.VISIBLE:View.GONE);}if(historySearchDirty)refreshTraffic();});
             },()->{historySearchBusy=false;historySearchDirty=true;}))return;
         };main.postDelayed(historySearchTask,160);
     }
@@ -389,6 +619,8 @@ public final class MainActivity extends AppCompatActivity {
         if (isDestroyed()) return;
         boolean running = CaptureVpnService.isRunning();
         topStatus.setText(running ? getString(R.string.capture_live) : getString(R.string.capture_offline)); topStatus.setTextColor(running ? PRIMARY : MUTED);
+        if (emptyCaptureButton != null) emptyCaptureButton.setVisibility(running ? View.GONE : View.VISIBLE);
+        for (Runnable step : stepRefreshers) step.run();
         if (captureTitle == null) return;
         captureTitle.setText(running ? getString(R.string.capture_running) : getString(R.string.capture_ready));
         String error = CaptureVpnService.lastError();
@@ -431,8 +663,8 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private View buildIntercept() {
-        LinearLayout body = scrollColumn();
-        addPageTitle(body, getString(R.string.nav_intercept), UiText.get(R.string.ui_pause_inspect_decide_f05cc));
+        LinearLayout body = column(); body.setPadding(0, dp(12), 0, dp(30));
+        TextView lead = text(UiText.get(R.string.ui_pause_inspect_decide_f05cc), 13, MUTED); body.addView(lead); body.addView(new View(this), new LinearLayout.LayoutParams(1, dp(12)));
         MaterialCardView card = card(SURFACE, 22); LinearLayout inner = column(); inner.setPadding(dp(18), dp(18), dp(18), dp(18));
         LinearLayout toggleRow = row(); toggleRow.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout labels = column(); labels.addView(text(UiText.get(R.string.ui_request_interception_617fc), 17, TEXT)); addMargin(labels, text(UiText.get(R.string.ui_review_requests_before_they_leave_e5134), 12, MUTED), 5);
@@ -448,8 +680,11 @@ public final class MainActivity extends AppCompatActivity {
     private void refreshIntercept() {
         if (navigation == null || isDestroyed()) return;
         List<InterceptController.Pending> pending = app().getInterceptor().pending();
-        if (pending.isEmpty()) navigation.removeBadge(INTERCEPT);
-        else { navigation.getOrCreateBadge(INTERCEPT).setNumber(pending.size()); navigation.getOrCreateBadge(INTERCEPT).setBackgroundColor(PRIMARY); navigation.getOrCreateBadge(INTERCEPT).setBadgeTextColor(PRIMARY_DARK); }
+        if (pending.isEmpty()) navigation.removeBadge(PROXY);
+        else { com.google.android.material.badge.BadgeDrawable badge = navigation.getOrCreateBadge(PROXY); badge.setNumber(pending.size()); badge.setBackgroundColor(PRIMARY); badge.setBadgeTextColor(PRIMARY_DARK); }
+        TabLayout.Tab interceptTab = proxyTabs == null ? null : proxyTabs.getTabAt(INTERCEPT_TAB);
+        if (interceptTab != null) { if (pending.isEmpty()) interceptTab.removeBadge(); else { com.google.android.material.badge.BadgeDrawable badge = interceptTab.getOrCreateBadge(); badge.setNumber(pending.size()); badge.setBackgroundColor(PRIMARY); badge.setBadgeTextColor(PRIMARY_DARK); } }
+        if (waitingCount != null) waitingCount.setText(java.text.NumberFormat.getIntegerInstance().format(pending.size()));
         if (pendingContainer == null) return;
         pendingContainer.removeAllViews(); interceptCount.setText(getResources().getQuantityString(R.plurals.pending_requests,pending.size(),pending.size()));
         if (pending.isEmpty()) {
@@ -482,32 +717,52 @@ public final class MainActivity extends AppCompatActivity {
 
     private View buildRepeater() {
         loadRepeaterTab();
-        LinearLayout body = scrollColumn(); addPageTitle(body, getString(R.string.nav_repeater), UiText.get(R.string.ui_make_one_change_see_what_happens_7d50d));
+        LinearLayout request = column();
         LinearLayout tabs=row();MaterialButton choose=textButton(getString(R.string.workflow_tabs)+" · "+REPEATER_WORKSPACE.tabs().size());choose.setOnClickListener(v->showRepeaterTabs());tabs.addView(choose);
         MaterialButton add=textButton(getString(R.string.workflow_new_tab));add.setOnClickListener(v->{try{addRepeaterTab("https://example.com/","GET / HTTP/1.1\r\nHost: example.com\r\n\r\n","AUTO");}catch(IllegalArgumentException e){showError(getString(R.string.workflow_limit),e);}});tabs.addView(add);
-        MaterialButton actions=textButton(getString(R.string.workflow_tab_actions));actions.setOnClickListener(v->showRepeaterActions());tabs.addView(actions);body.addView(tabs);
-        LinearLayout tools=row();MaterialButton history=textButton(getString(R.string.workflow_history));history.setOnClickListener(v->showRepeaterHistory());tools.addView(history);MaterialButton importer=textButton(getString(R.string.workflow_import));importer.setOnClickListener(v->showImportDialog());tools.addView(importer);body.addView(tools);
-        TextInputLayout url = field(UiText.get(R.string.ui_target_url_b7d8a), false, 1); urlEditor = (TextInputEditText)url.getEditText(); urlEditor.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI); urlEditor.setText(repeaterUrl); body.addView(url);
+        MaterialButton actions=textButton(getString(R.string.workflow_tab_actions));actions.setOnClickListener(v->showRepeaterActions());tabs.addView(actions);request.addView(wrapRow(tabs));
+        LinearLayout tools=row();MaterialButton history=textButton(getString(R.string.workflow_history));history.setOnClickListener(v->showRepeaterHistory());tools.addView(history);MaterialButton importer=textButton(getString(R.string.workflow_import));importer.setOnClickListener(v->showImportDialog());tools.addView(importer);request.addView(wrapRow(tools));
+        TextInputLayout url = field(UiText.get(R.string.ui_target_url_b7d8a), false, 1); urlEditor = (TextInputEditText)url.getEditText(); urlEditor.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI); urlEditor.setText(repeaterUrl); addMargin(request, url, 6);
         LinearLayout protocolRow=row();protocolRow.setGravity(Gravity.CENTER_VERTICAL);protocolRow.addView(label(UiText.get(R.string.ui_protocol_5cdd2),MUTED),new LinearLayout.LayoutParams(0,-2,1));
-        protocolEditor=new Spinner(this);String[] protocols={"AUTO","HTTP/1.1","HTTP/2","HTTP/3"};protocolEditor.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,protocols));
-        for(int i=0;i<protocols.length;i++)if(protocols[i].equals(repeaterProtocol))protocolEditor.setSelection(i);protocolRow.addView(protocolEditor);addMargin(body,protocolRow,12);
-        addMargin(body, repeaterToggle(getString(R.string.repeater_preserve_host), getString(R.string.repeater_preserve_host_note), repeaterPreserveHost, value -> repeaterPreserveHost = value), 10);
-        addMargin(body, repeaterToggle(getString(R.string.repeater_raw_mode), getString(R.string.repeater_raw_note), repeaterRawMode, value -> repeaterRawMode = value), 8);
+        protocolEditor=new Spinner(this);protocolEditor.setMinimumHeight(dp(48));protocolEditor.setContentDescription(UiText.get(R.string.ui_protocol_5cdd2));String[] protocols={"AUTO","HTTP/1.1","HTTP/2","HTTP/3"};protocolEditor.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,protocols));
+        for(int i=0;i<protocols.length;i++)if(protocols[i].equals(repeaterProtocol))protocolEditor.setSelection(i);protocolRow.addView(protocolEditor);addMargin(request,protocolRow,12);
+        addMargin(request, repeaterToggle(getString(R.string.repeater_preserve_host), getString(R.string.repeater_preserve_host_note), repeaterPreserveHost, value -> repeaterPreserveHost = value), 10);
+        addMargin(request, repeaterToggle(getString(R.string.repeater_raw_mode), getString(R.string.repeater_raw_note), repeaterRawMode, value -> repeaterRawMode = value), 8);
         LinearLayout requestLabel = row(); requestLabel.setGravity(Gravity.CENTER_VERTICAL); requestLabel.addView(label(UiText.get(R.string.ui_raw_request_d4e1c), MUTED), new LinearLayout.LayoutParams(0, -2, 1));
-        MaterialButton template = textButton(UiText.get(R.string.ui_from_url_82fa7)); template.setOnClickListener(v -> templateFromUrl()); requestLabel.addView(template); addMargin(body, requestLabel, 10);
-        TextInputLayout request = field(UiText.get(R.string.ui_http_1_1_request_36ff1), true, 12); request.setHintEnabled(false); requestEditor = (TextInputEditText)request.getEditText(); requestEditor.setText(repeaterRaw); requestEditor.setHorizontallyScrolling(true); body.addView(request);
-        TextView note = text(UiText.get(R.string.ui_the_target_url_selects_the_server_and_tls_host_edit_mes_eeef3), 11, MUTED); note.setLineSpacing(dp(2), 1); addMargin(body, note, 9);
-        replayButton = button(replayBusy ? getString(R.string.sending) : getString(R.string.send_request), GlyphDrawable.Kind.SEND, true); replayButton.setEnabled(!replayBusy); replayButton.setOnClickListener(v -> sendReplay()); addMargin(body, replayButton, 16);
+        MaterialButton template = textButton(UiText.get(R.string.ui_from_url_82fa7)); template.setOnClickListener(v -> templateFromUrl()); requestLabel.addView(template); addMargin(request, requestLabel, 10);
+        TextInputLayout raw = field(UiText.get(R.string.ui_http_1_1_request_36ff1), true, 12); raw.setHintEnabled(false); requestEditor = (TextInputEditText)raw.getEditText(); requestEditor.setText(repeaterRaw); requestEditor.setHorizontallyScrolling(true); requestEditor.setContentDescription(UiText.get(R.string.ui_raw_request_d4e1c)); request.addView(raw);
+        TextView note = text(UiText.get(R.string.ui_the_target_url_selects_the_server_and_tls_host_edit_mes_eeef3), 11, MUTED); note.setLineSpacing(dp(2), 1); addMargin(request, note, 9);
+        replayButton = button(replayBusy ? getString(R.string.sending) : getString(R.string.send_request), GlyphDrawable.Kind.SEND, true); replayButton.setEnabled(!replayBusy); replayButton.setOnClickListener(v -> sendReplay()); addMargin(request, replayButton, 16);
         MaterialButton group = button(getString(R.string.repeater_group_send), GlyphDrawable.Kind.SEND, false);
-        group.setOnClickListener(v -> showGroupDialog()); addMargin(body, group, 6);
-        MaterialButton intruder=button(UiText.get(R.string.ui_send_to_intruder_59271),GlyphDrawable.Kind.TOOLS,false);
-        intruder.setOnClickListener(v->{try{captureRepeater();IntruderActivity.prepareDraft(repeaterUrl,canonicalRaw(repeaterRaw),repeaterProtocol);startActivity(new Intent(this,IntruderActivity.class));}catch(IllegalArgumentException error){showError(UiText.get(R.string.ui_cannot_open_intruder_draft_15f60),error);}});addMargin(body,intruder,6);
-        LinearLayout responseLabel = row(); responseLabel.setGravity(Gravity.CENTER_VERTICAL); replayMeta = label(lastReplayMeta, MUTED); replayMeta.setMaxLines(2); responseLabel.addView(replayMeta, new LinearLayout.LayoutParams(0, -2, 1));
-        MaterialButton copy = iconButton(GlyphDrawable.Kind.COPY, UiText.get(R.string.ui_copy_response_fab0f)); copy.setOnClickListener(v -> copy(UiText.get(R.string.ui_http_response_8c986), lastReplayResponse)); responseLabel.addView(copy, new LinearLayout.LayoutParams(dp(44), dp(44))); addMargin(body, responseLabel, 18);
-        TextInputLayout responseSearch=field(getString(R.string.workflow_find_response),false,1);responseSearch.getEditText().setFilters(new InputFilter[]{new InputFilter.LengthFilter(200)});body.addView(responseSearch);watch(responseSearch.getEditText(),this::searchRepeaterResponse);
-        replayResponse = code(lastReplayResponse); MaterialCardView response = card(SURFACE, 18); response.addView(replayResponse); body.addView(response);
+        group.setOnClickListener(v -> showGroupDialog()); addMargin(request, group, 6);
+        MaterialButton intruder=button(UiText.get(R.string.ui_send_to_intruder_59271),GlyphDrawable.Kind.INTRUDER,false);
+        intruder.setOnClickListener(v->{try{captureRepeater();IntruderActivity.prepareDraft(repeaterUrl,canonicalRaw(repeaterRaw),repeaterProtocol);SprigNavigation.start(this,new Intent(this,IntruderActivity.class));}catch(IllegalArgumentException error){showError(UiText.get(R.string.ui_cannot_open_intruder_draft_15f60),error);}});addMargin(request,intruder,6);
+        LinearLayout response = column();
+        LinearLayout responseLabel = row(); responseLabel.setGravity(Gravity.CENTER_VERTICAL); replayMeta = label(lastReplayMeta, MUTED); replayMeta.setMaxLines(3); responseLabel.addView(replayMeta, new LinearLayout.LayoutParams(0, -2, 1));
+        MaterialButton copy = iconButton(GlyphDrawable.Kind.COPY, UiText.get(R.string.ui_copy_response_fab0f)); copy.setOnClickListener(v -> copy(UiText.get(R.string.ui_http_response_8c986), lastReplayResponse)); responseLabel.addView(copy, new LinearLayout.LayoutParams(dp(48), dp(48))); addMargin(response, responseLabel, 4);
+        TextInputLayout responseSearch=field(getString(R.string.workflow_find_response),false,1);responseSearch.getEditText().setFilters(new InputFilter[]{new InputFilter.LengthFilter(200)});response.addView(responseSearch);watch(responseSearch.getEditText(),this::searchRepeaterResponse);
+        replayResponse = code(lastReplayResponse); MaterialCardView output = card(SURFACE, 18); output.addView(replayResponse); addMargin(response, output, 8);
+        if (wide()) {
+            // Tablet: request on the start side, response beside it, each scrolling on its own.
+            LinearLayout page = column(); page.setPadding(dp(20), dp(6), dp(20), 0);
+            addCompactTitle(page, getString(R.string.nav_repeater), UiText.get(R.string.ui_make_one_change_see_what_happens_7d50d));
+            TextView requestHeading = text(UiText.get(R.string.ui_request_4aed0), 17, TEXT); requestHeading.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL)); ViewCompat.setAccessibilityHeading(requestHeading, true); request.addView(requestHeading, 0);
+            TextView responseHeading = text(UiText.get(R.string.ui_response_6e617), 17, TEXT); responseHeading.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL)); ViewCompat.setAccessibilityHeading(responseHeading, true); response.addView(responseHeading, 0);
+            LinearLayout split = row(); split.setBaselineAligned(false);
+            split.addView(paneScroll(request), new LinearLayout.LayoutParams(0, -1, 1));
+            LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(0, -1, 1); right.leftMargin = dp(20); split.addView(paneScroll(response), right);
+            LinearLayout.LayoutParams splitParams = new LinearLayout.LayoutParams(-1, 0, 1); splitParams.topMargin = dp(12); page.addView(split, splitParams);
+            return page;
+        }
+        LinearLayout body = scrollColumn(); addPageTitle(body, getString(R.string.nav_repeater), UiText.get(R.string.ui_make_one_change_see_what_happens_7d50d));
+        body.addView(request); addMargin(body, response, 22);
         return asScroll(body);
     }
+
+    /** Buttons that no longer fit (large fonts, narrow panes) scroll sideways instead of being clipped. */
+    private View wrapRow(LinearLayout buttons) { HorizontalScrollView scroll = new HorizontalScrollView(this); scroll.setHorizontalScrollBarEnabled(false); scroll.addView(buttons); return scroll; }
+
+    private ScrollView paneScroll(View pane) { ScrollView scroll = new ScrollView(this); scroll.setClipToPadding(false); scroll.setPadding(0, 0, 0, dp(30)); scroll.addView(pane, new ScrollView.LayoutParams(-1, -2)); return scroll; }
 
     private boolean captureRepeater() {
         if (protocolEditor != null) repeaterProtocol=protocolEditor.getSelectedItem().toString();
@@ -572,7 +827,7 @@ public final class MainActivity extends AppCompatActivity {
 
     private void retainDraft() {
         captureRepeater(); DRAFT.initialized = true; DRAFT.url = repeaterUrl; DRAFT.request = repeaterRaw;
-        DRAFT.decoder = decoderInput; DRAFT.left = comparerLeft; DRAFT.right = comparerRight; DRAFT.decoderMode = decoderMode;
+        DRAFT.decoder = decoderInput; DRAFT.decoderMode = decoderMode;
         DRAFT.protocol = repeaterProtocol;
     }
 
@@ -726,60 +981,69 @@ public final class MainActivity extends AppCompatActivity {
 
     private void finishReplay() { replayBusy = false; if (replayButton != null) { replayButton.setEnabled(true); replayButton.setText(getString(R.string.send_request)); } }
 
+    /** Tools grouped by task, each with what it does, when to use it and whether it sends requests. */
     private View buildTools() {
-        LinearLayout body = scrollColumn(); addPageTitle(body, getString(R.string.nav_tools), UiText.get(R.string.ui_small_tools_precise_answers_ef372));
-        addWorkspaceCard(body,UiText.get(R.string.tools_browser_title),UiText.get(R.string.tools_browser_detail),UiText.get(R.string.tools_browser_open),BrowserActivity.class);
-        addWorkspaceCard(body,UiText.get(R.string.tools_sitemap_title),UiText.get(R.string.tools_sitemap_detail),UiText.get(R.string.tools_sitemap_open),SiteMapActivity.class);
-        addWorkspaceCard(body,UiText.get(R.string.tools_rules_title),UiText.get(R.string.tools_rules_detail),UiText.get(R.string.tools_rules_open),MatchReplaceActivity.class);
-        addWorkspaceCard(body,getString(R.string.jwt_title),getString(R.string.tools_jwt_detail),getString(R.string.tools_jwt_open),JwtActivity.class);
-        addWorkspaceCard(body,getString(R.string.smuggle_title),getString(R.string.tools_smuggle_detail),getString(R.string.tools_smuggle_open),SmugglingActivity.class);
-        addWorkspaceCard(body,getString(R.string.miner_title),getString(R.string.tools_miner_detail),getString(R.string.tools_miner_open),ParamMinerActivity.class);
-        addWorkspaceCard(body,getString(R.string.sequencer_title),getString(R.string.tools_sequencer_detail),getString(R.string.tools_sequencer_open),SequencerActivity.class);
-        addWorkspaceCard(body,getString(R.string.comparer_title),getString(R.string.tools_comparer_detail),getString(R.string.tools_comparer_open),ComparerActivity.class);
-        addWorkspaceCard(body,getString(R.string.session_title),getString(R.string.tools_session_detail),getString(R.string.tools_session_open),SessionRulesActivity.class);
-        addWorkspaceCard(body,getString(R.string.discovery_title),getString(R.string.tools_discovery_detail),getString(R.string.tools_discovery_open),DiscoveryActivity.class);
-        addWorkspaceCard(body,getString(R.string.poc_title),getString(R.string.tools_poc_detail),getString(R.string.tools_poc_open),PocActivity.class);
-        addWorkspaceCard(body,getString(R.string.custom_title),getString(R.string.tools_custom_detail),getString(R.string.tools_custom_open),CustomChecksActivity.class);
-        addWorkspaceCard(body,"Intruder",UiText.get(R.string.ui_run_position_based_payload_attacks_with_controlled_conc_16c7a),UiText.get(R.string.ui_open_intruder_79218),IntruderActivity.class);
-        addWorkspaceCard(body,"WebSocket",UiText.get(R.string.ui_inspect_live_ws_wss_messages_edit_held_traffic_and_repl_78b22),UiText.get(R.string.ui_open_websocket_24620),WebSocketActivity.class);
-        addWorkspaceCard(body,UiText.get(R.string.ui_scanner_c7ee4),UiText.get(R.string.ui_crawl_a_scoped_target_run_bounded_active_checks_and_rev_281f3),UiText.get(R.string.ui_open_scanner_3ce9a),ScannerActivity.class);
-        addWorkspaceCard(body,"Collaborator",UiText.get(R.string.ui_generate_private_callback_addresses_and_collect_dns_htt_55902),UiText.get(R.string.ui_open_collaborator_5fbbd),CollaboratorActivity.class);
-        MaterialCardView decoder = card(SURFACE, 22); LinearLayout inner = column(); inner.setPadding(dp(18), dp(18), dp(18), dp(18));
-        inner.addView(text(UiText.get(R.string.ui_decoder_7be2f), 19, TEXT)); addMargin(inner, text(UiText.get(R.string.ui_transform_text_without_leaving_your_workspace_e681a), 12, MUTED), 6);
-        Spinner mode = new Spinner(this); ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, new String[]{"Base64", UiText.get(R.string.ui_url_encoding_df1d6), UiText.get(R.string.ui_hexadecimal_54b1a), "SHA-256"}); mode.setAdapter(adapter); mode.setSelection(decoderMode); addMargin(inner, mode, 12);
+        LinearLayout body = scrollColumn(); addPageTitle(body, getString(R.string.nav_tools), getString(R.string.page_tools_subtitle));
+        int columns = contentWidthDp() >= 1000 ? 3 : contentWidthDp() >= 600 ? 2 : 1;
+        boolean first = true;
+        for (ToolCatalog.Group group : ToolCatalog.Group.values()) {
+            List<ToolCatalog.Tool> tools = ToolCatalog.group(group);
+            tools.remove(ToolCatalog.SITE_MAP); // The site map is the Target page.
+            if (tools.isEmpty()) continue;
+            TextView heading = text(getString(group.title), 18, TEXT); heading.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL)); ViewCompat.setAccessibilityHeading(heading, true); addMargin(body, heading, first ? 0 : 28); first = false;
+            TextView detail = text(getString(group.detail), 12, MUTED); detail.setLineSpacing(dp(2), 1); addMargin(body, detail, 4);
+            LinearLayout line = null;
+            for (int i = 0; i < tools.size(); i++) {
+                if (i % columns == 0) { line = row(); line.setBaselineAligned(false); addMargin(body, line, 12); }
+                ToolCatalog.Tool tool = tools.get(i);
+                LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, -1, 1); if (i % columns != 0) cell.leftMargin = dp(12);
+                line.addView(tool == ToolCatalog.DECODER ? decoderCard() : toolCard(tool), cell);
+            }
+            for (int k = tools.size() % columns; k != 0 && k < columns; k++) { LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(0, 1, 1); gap.leftMargin = dp(12); line.addView(new View(this), gap); }
+        }
+        return asScroll(body);
+    }
+
+    private LinearLayout toolHeader(LinearLayout box, ToolCatalog.Tool tool) {
+        LinearLayout top = row(); top.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = text(getString(tool.title), 18, PRIMARY); title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL)); top.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView kind = label(getString(tool.kind.label), tool.kind == ToolCatalog.Kind.ACTIVE ? AMBER : tool.kind == ToolCatalog.Kind.PASSIVE ? PRIMARY : MUTED);
+        kind.setPadding(dp(8), dp(5), dp(8), dp(5)); kind.setBackground(round(SURFACE_HIGH, 10)); LinearLayout.LayoutParams kindParams = new LinearLayout.LayoutParams(-2, -2); kindParams.leftMargin = dp(8); top.addView(kind, kindParams);
+        box.addView(top);
+        TextView what = text(getString(tool.what), 13, TEXT); what.setLineSpacing(dp(2), 1); addMargin(box, what, 8);
+        TextView when = text(getString(R.string.tools_when_prefix, getString(tool.when)), 12, MUTED); when.setLineSpacing(dp(2), 1); addMargin(box, when, 6);
+        return box;
+    }
+
+    private View toolCard(ToolCatalog.Tool tool) {
+        MaterialCardView panel = card(SURFACE, 20); LinearLayout box = column(); box.setPadding(dp(18), dp(16), dp(18), dp(14));
+        toolHeader(box, tool);
+        View space = new View(this); box.addView(space, new LinearLayout.LayoutParams(1, 0, 1));
+        MaterialButton open = button(getString(tool.open), GlyphDrawable.Kind.ARROW, false);
+        open.setOnClickListener(v -> openTool(tool)); box.addView(open, spaced(-2, -2, 12));
+        panel.addView(box, new FrameLayout.LayoutParams(-1, -1)); return panel;
+    }
+
+    private void openTool(ToolCatalog.Tool tool) {
+        if (tool == ToolCatalog.PAYLOAD_RUNNER) { showPayloadRunner(); return; }
+        if (tool.screen == null) return;
+        if (tool == ToolCatalog.BROWSER) { BrowserActivity.open(this, null); return; }
+        captureRepeater(); startActivity(new Intent(this, tool.screen).putExtra("seed_url", repeaterUrl));
+    }
+
+    private View decoderCard() {
+        MaterialCardView decoder = card(SURFACE, 20); LinearLayout inner = column(); inner.setPadding(dp(18), dp(16), dp(18), dp(14));
+        toolHeader(inner, ToolCatalog.DECODER);
+        Spinner mode = new Spinner(this); mode.setMinimumHeight(dp(48)); mode.setContentDescription(getString(R.string.decoder_mode)); ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, new String[]{"Base64", UiText.get(R.string.ui_url_encoding_df1d6), UiText.get(R.string.ui_hexadecimal_54b1a), "SHA-256"}); mode.setAdapter(adapter); mode.setSelection(decoderMode); addMargin(inner, mode, 10);
         TextInputLayout input = field(UiText.get(R.string.ui_input_b568d), true, 4); input.getEditText().setText(decoderInput); watch(input.getEditText(), value -> decoderInput = value); addMargin(inner, input, 10);
         TextView result = code(UiText.get(R.string.ui_output_appears_here_a4dc1)); result.setTextColor(MUTED); result.setMinHeight(dp(80));
         LinearLayout actions = row(); MaterialButton encode = button(UiText.get(R.string.ui_encode_782e8), null, false), decode = button(UiText.get(R.string.ui_decode_df50d), null, false);
-        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, dp(48), 1); actions.addView(encode, half); LinearLayout.LayoutParams half2 = new LinearLayout.LayoutParams(0, dp(48), 1); half2.leftMargin = dp(10); actions.addView(decode, half2); addMargin(inner, actions, 12);
+        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, -2, 1); actions.addView(encode, half); LinearLayout.LayoutParams half2 = new LinearLayout.LayoutParams(0, -2, 1); half2.leftMargin = dp(10); actions.addView(decode, half2); addMargin(inner, actions, 12);
         encode.setOnClickListener(v -> decodeText(mode.getSelectedItemPosition(), input.getEditText().getText().toString(), false, result));
         decode.setOnClickListener(v -> decodeText(mode.getSelectedItemPosition(), input.getEditText().getText().toString(), true, result));
         MaterialCardView output = card(BACKGROUND, 14); output.addView(result); addMargin(inner, output, 12);
-        MaterialButton copyResult = textButton(UiText.get(R.string.ui_copy_output_944a2)); copyResult.setOnClickListener(v -> copy(UiText.get(R.string.ui_decoder_output_3dcae), result.getText().toString())); inner.addView(copyResult); decoder.addView(inner); body.addView(decoder);
-
-        MaterialCardView comparer = card(SURFACE, 22); LinearLayout compare = column(); compare.setPadding(dp(18), dp(18), dp(18), dp(18)); compare.addView(text(UiText.get(R.string.ui_comparer_8fc94), 19, TEXT));
-        addMargin(compare, text(UiText.get(R.string.ui_compare_two_responses_tokens_or_text_samples_cad17), 12, MUTED), 6);
-        TextInputLayout left = field(UiText.get(R.string.ui_original_c0a80), true, 4); left.getEditText().setText(comparerLeft); watch(left.getEditText(), value -> comparerLeft = value); addMargin(compare, left, 16);
-        TextInputLayout right = field(UiText.get(R.string.ui_modified_19a53), true, 4); right.getEditText().setText(comparerRight); watch(right.getEditText(), value -> comparerRight = value); addMargin(compare, right, 12);
-        MaterialButton compareButton = button(UiText.get(R.string.ui_compare_text_40228), GlyphDrawable.Kind.FILTER, false); addMargin(compare, compareButton, 12);
-        TextView difference = code(UiText.get(R.string.ui_removed_lines_appear_in_red_added_lines_appear_in_green_e9600)); difference.setTextColor(MUTED); addMargin(compare, difference, 10);
-        compareButton.setOnClickListener(v -> {
-            String a = left.getEditText().getText().toString(), b = right.getEditText().getText().toString();
-            if (a.equals(b)) { difference.setTextColor(PRIMARY); difference.setText(getString(R.string.compare_identical)); return; }
-            String[] aa = a.split("\\n", -1), bb = b.split("\\n", -1);
-            if (aa.length > 500 || bb.length > 500) { toast(UiText.get(R.string.ui_compare_up_to_500_lines_per_input_8182f)); return; }
-            difference.setText(diff(aa, bb));
-        });
-        comparer.addView(compare); addMargin(body, comparer, 18);
-        MaterialCardView payloads = card(SURFACE, 22); LinearLayout batch = column(); batch.setPadding(dp(18), dp(18), dp(18), dp(18));
-        batch.addView(text(UiText.get(R.string.ui_payload_runner_9d3c3), 19, TEXT)); TextView intro = text(UiText.get(R.string.ui_replay_a_request_with_your_own_payload_list_one_marker_d0e67), 12, MUTED); intro.setLineSpacing(dp(3), 1); addMargin(batch, intro, 7);
-        MaterialButton openBatch = button(UiText.get(R.string.ui_configure_payload_replay_3217a), GlyphDrawable.Kind.SEND, false); openBatch.setOnClickListener(v -> showPayloadRunner()); addMargin(batch, openBatch, 16);
-        payloads.addView(batch); addMargin(body, payloads, 18); return asScroll(body);
-    }
-
-    private void addWorkspaceCard(LinearLayout body,String title,String detail,String action,Class<?> activity) {
-        MaterialCardView panel=card(SURFACE,22);LinearLayout box=column();box.setPadding(dp(18),dp(18),dp(18),dp(18));
-        box.addView(text(title,21,PRIMARY));addMargin(box,text(detail,12,MUTED),8);MaterialButton open=button(action,GlyphDrawable.Kind.TOOLS,true);
-        open.setOnClickListener(v->{captureRepeater();startActivity(new Intent(this,activity).putExtra("seed_url",repeaterUrl));});addMargin(box,open,14);panel.addView(box);addMargin(body,panel,14);
+        MaterialButton copyResult = textButton(UiText.get(R.string.ui_copy_output_944a2)); copyResult.setOnClickListener(v -> copy(UiText.get(R.string.ui_decoder_output_3dcae), result.getText().toString())); inner.addView(copyResult); decoder.addView(inner);
+        return decoder;
     }
 
     private void decodeText(int mode, String input, boolean decode, TextView output) {
@@ -826,16 +1090,10 @@ public final class MainActivity extends AppCompatActivity {
         addMargin(appsBody, text(getString(R.string.app_picker_privacy), 12, MUTED), 8);
         MaterialButton choose = textButton(UiText.get(R.string.ui_choose_apps_59367)); choose.setOnClickListener(v -> chooseApps()); appsBody.addView(choose); apps.addView(appsBody); addMargin(body, apps, 10);
 
-        MaterialCardView scope = card(SURFACE, 20); LinearLayout scopeBody = column(); scopeBody.setPadding(dp(18), dp(17), dp(18), dp(17)); scopeBody.addView(text(UiText.get(R.string.ui_https_host_scope_a60b1), 16, TEXT));
-        TextView explanation = text(UiText.get(R.string.ui_one_host_or_domain_per_line_leave_empty_to_inspect_ever_a71b5), 12, MUTED); explanation.setLineSpacing(dp(2), 1); addMargin(scopeBody, explanation, 7);
-        TextInputLayout hosts = field("example.com\napi.example.org", false, 4); hosts.getEditText().setText(app().getPreferences().getString("scope", "")); addMargin(scopeBody, hosts, 12);
-        MaterialButton save = textButton(UiText.get(R.string.ui_save_scope_c39b7)); save.setOnClickListener(v -> {
-            String value = hosts.getEditText().getText().toString().trim();
-            try {
-                for (String host : value.split("[\\s,]+")) { if (host.isEmpty()) continue; CertificateAuthority.normalizeHost(host.startsWith("*.") ? host.substring(2) : host); }
-                app().getPreferences().edit().putString("scope", value).apply(); app().applySettings(); hosts.setError(null); toast(UiText.get(R.string.ui_host_scope_saved_1d731));
-            } catch (Exception error) { hosts.setError(message(error)); }
-        }); scopeBody.addView(save); scope.addView(scopeBody); addMargin(body, scope, 10);
+        MaterialCardView scopeLink = card(SURFACE, 20); LinearLayout scopeRow = row(); scopeRow.setGravity(Gravity.CENTER_VERTICAL); scopeRow.setPadding(dp(18), dp(10), dp(8), dp(10));
+        TextView moved = text(getString(R.string.settings_scope_moved), 13, MUTED); moved.setLineSpacing(dp(2), 1); scopeRow.addView(moved, new LinearLayout.LayoutParams(0, -2, 1));
+        MaterialButton openTarget = textButton(getString(R.string.nav_target)); openTarget.setTextColor(PRIMARY); openTarget.setOnClickListener(v -> showPage(TARGET)); scopeRow.addView(openTarget);
+        scopeLink.addView(scopeRow); addMargin(body, scopeLink, 10);
         TextView restart = text(UiText.get(R.string.ui_app_selection_and_quic_changes_apply_to_the_next_captur_b22ab), 11, MUTED); restart.setLineSpacing(dp(2), 1); addMargin(body, restart, 12);
 
         addMargin(body, label(UiText.get(R.string.ui_session_c1085), MUTED), 24);
@@ -981,18 +1239,39 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void showExchange(Exchange exchange) {
-        LinearLayout body = column(); body.setPadding(dp(20), 0, dp(20), 0);
-        TextView target = text(safe(exchange.url), 12, MUTED); target.setMaxLines(3); target.setTextIsSelectable(true); body.addView(target);
+        if (detailPane != null) {
+            long previous = selectedExchangeId; selectedExchangeId = exchange.id; if (trafficAdapter != null) { trafficAdapter.refreshRow(previous); trafficAdapter.refreshRow(exchange.id); }
+            detailPane.removeAllViews(); detailPane.addView(exchangeDetail(exchange, null), new FrameLayout.LayoutParams(-1, -1));
+            detailPane.announceForAccessibility(safe(exchange.method) + " " + getString(R.string.request_number, exchange.id));
+            return;
+        }
+        final androidx.appcompat.app.AlertDialog[] dialog = new androidx.appcompat.app.AlertDialog[1];
+        View body = exchangeDetail(exchange, () -> { if (dialog[0] != null) dialog[0].dismiss(); });
+        dialog[0] = new MaterialAlertDialogBuilder(this).setTitle(safe(exchange.method) + "  ·  " + getString(R.string.request_number, exchange.id)).setView(body)
+                .setNegativeButton(getString(R.string.common_close), null).show();
+    }
+
+    /**
+     * Request and response of one exchange with direct send actions. {@code dismiss} closes the phone dialog after an
+     * action; it is null in the tablet detail pane.
+     */
+    private View exchangeDetail(Exchange exchange, Runnable dismiss) {
+        boolean pane = dismiss == null;
+        LinearLayout body = column(); body.setPadding(dp(pane ? 18 : 20), dp(pane ? 16 : 0), dp(pane ? 18 : 20), dp(pane ? 10 : 0));
+        if (pane) { TextView heading = text(safe(exchange.method) + "  ·  " + getString(R.string.request_number, exchange.id), 16, TEXT); heading.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL)); body.addView(heading); }
+        TextView target = text(safe(exchange.url), 12, MUTED); target.setMaxLines(3); target.setTextIsSelectable(true); addMargin(body, target, pane ? 6 : 0);
         boolean tunnel = isTunnel(exchange), httpRequest = hasHttpRequest(exchange);
         String status = tunnel && !hasError(exchange) ? UiText.get(R.string.ui_tcp_pass_through_880c8) : exchange.status == 0 ? UiText.get(R.string.ui_no_response_d2516) : exchange.status + "";
         String protocolPath=connectionLabel(exchange);if(!safe(exchange.upstreamProtocol).isEmpty()&&!safe(exchange.protocol).equals(exchange.upstreamProtocol))protocolPath+=" → "+exchange.upstreamProtocol;
         TextView meta = label(status + "  ·  " + exchange.durationMillis + " ms  ·  " + protocolPath, hasError(exchange) ? ERROR : tunnel ? MUTED : PRIMARY); addMargin(body, meta, 10);
-        ChipGroup tabs = new ChipGroup(this); tabs.setSingleSelection(true); tabs.setSelectionRequired(true); Chip request = chip(UiText.get(R.string.ui_request_4aed0)), response = chip(UiText.get(R.string.ui_response_6e617)); tabs.addView(request); tabs.addView(response); request.setChecked(true); addMargin(body, tabs, 10);
+        ChipGroup tabs = new ChipGroup(this); tabs.setSingleSelection(true); tabs.setSelectionRequired(true); Chip request = chip(UiText.get(R.string.ui_request_4aed0)), response = chip(UiText.get(R.string.ui_response_6e617)); request.setEnsureMinTouchTargetSize(true); response.setEnsureMinTouchTargetSize(true); tabs.addView(request); tabs.addView(response); request.setChecked(true); addMargin(body, tabs, 6);
         // Index 0 is the request, 1 the response. A worker may replace either with a decoded display view.
         final String[] full = {httpRequest ? rawRequest(exchange) : tunnel ? UiText.get(R.string.ui_tcp_pass_through_n_nthis_connection_was_forwarded_witho_f3825) : UiText.get(R.string.ui_no_complete_http_request_was_captured_22f2f),
                 httpRequest ? rawResponse(exchange) : UiText.get(R.string.ui_no_http_response_content_was_inspected_01e0b)};
         final String[] decodedNote = {"", ""};
-        ScrollView scroll = new ScrollView(this); scroll.setFillViewport(false); TextView raw = code(full[0]); raw.setTextSize(11); raw.setHorizontallyScrolling(true); scroll.addView(raw); body.addView(scroll, new LinearLayout.LayoutParams(-1, dp(330)));
+        ScrollView scroll = new ScrollView(this); scroll.setFillViewport(false); TextView raw = code(full[0]); raw.setTextSize(11); raw.setHorizontallyScrolling(true); scroll.addView(raw);
+        int dialogHeight = Math.min(dp(330), getResources().getDisplayMetrics().heightPixels * 2 / 5);
+        body.addView(scroll, pane ? new LinearLayout.LayoutParams(-1, 0, 1) : new LinearLayout.LayoutParams(-1, dialogHeight));
         TextView previewNote = text(UiText.get(R.string.ui_the_display_shows_a_shortened_preview_copy_includes_the_93da0), 11, MUTED); previewNote.setVisibility(full[0].length() > 256 * 1024 ? View.VISIBLE : View.GONE); addMargin(body, previewNote, 6);
         TextView encodingNote = text("", 11, AMBER); encodingNote.setVisibility(View.GONE); addMargin(body, encodingNote, 6);
         Runnable showSelected = () -> { int side = response.isChecked() ? 1 : 0; raw.setText(trim(full[side], 256 * 1024)); previewNote.setVisibility(full[side].length() > 256 * 1024 ? View.VISIBLE : View.GONE); encodingNote.setText(decodedNote[side]); encodingNote.setVisibility(decodedNote[side].isEmpty() ? View.GONE : View.VISIBLE); };
@@ -1013,22 +1292,28 @@ public final class MainActivity extends AppCompatActivity {
         }
         boolean requestMayBeIncomplete = exchange.truncated && exchange.requestBody != null && exchange.requestBody.length >= 512 * 1024;
         if (requestMayBeIncomplete) addMargin(body, text(UiText.get(R.string.ui_this_captured_request_body_may_be_incomplete_replay_fro_e6e09), 11, AMBER), 6);
-        androidx.appcompat.app.AlertDialog details = new MaterialAlertDialogBuilder(this).setTitle(safe(exchange.method) + "  ·  " + getString(R.string.request_number, exchange.id)).setView(body)
-                .setPositiveButton(UiText.get(R.string.ui_send_to_d5b8f), (dialog, which) -> {
-                    String[] actions={getString(R.string.nav_repeater),"Intruder",UiText.get(R.string.ui_scanner_captured_request_0dc66)};
-                    new MaterialAlertDialogBuilder(this).setTitle(UiText.get(R.string.ui_send_captured_request_a65ae)).setItems(actions,(choice,index)->{
-                        if(index==0){try{addRepeaterTab(safe(exchange.url),rawRequest(exchange),exchange.protocol);navigation.setSelectedItemId(REPEATER);}catch(IllegalArgumentException e){showError(getString(R.string.workflow_limit),e);}}
-                        else if(index==1)startActivity(new Intent(this,IntruderActivity.class).putExtra("seed_url",exchange.url).putExtra("exchange_id",exchange.id));
-                        else startActivity(new Intent(this,ScannerActivity.class).putExtra("seed_url",exchange.url).putExtra("exchange_id",exchange.id));
-                    }).show();
-                })
-                .setNeutralButton(UiText.get(R.string.ui_copy_af74f), (dialog, which) -> {
-                    ClipboardManager clipboard = (ClipboardManager)getSystemService(Context.CLIPBOARD_SERVICE);
-                    clipboard.setPrimaryClip(ClipData.newPlainText(UiText.get(R.string.ui_captured_http_message_f6634), full[request.isChecked() ? 0 : 1]));
-                    toast(exchange.truncated ? UiText.get(R.string.ui_copied_captured_bytes_omitted_content_is_unavailable_e3f41) : UiText.get(R.string.ui_complete_captured_message_copied_743e9));
-                }).setNegativeButton(getString(R.string.common_close), null).show();
-        details.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setEnabled(httpRequest && !requestMayBeIncomplete);
-        details.getButton(androidx.appcompat.app.AlertDialog.BUTTON_NEUTRAL).setEnabled(httpRequest);
+        ChipGroup actions = new ChipGroup(this); actions.setChipSpacingHorizontal(dp(8));
+        boolean sendable = httpRequest && !requestMayBeIncomplete;
+        Chip toRepeater = actionChip(getString(R.string.action_send_repeater), GlyphDrawable.Kind.SEND, sendable), toIntruder = actionChip(UiText.get(R.string.ui_send_to_intruder_59271), GlyphDrawable.Kind.INTRUDER, sendable),
+                toScanner = actionChip(getString(R.string.action_send_scanner), GlyphDrawable.Kind.SCANNER, sendable), copy = actionChip(UiText.get(R.string.ui_copy_af74f), GlyphDrawable.Kind.COPY, httpRequest);
+        toRepeater.setOnClickListener(v -> { try { addRepeaterTab(safe(exchange.url), rawRequest(exchange), exchange.protocol); if (dismiss != null) dismiss.run(); showPage(REPEATER); } catch (IllegalArgumentException e) { showError(getString(R.string.workflow_limit), e); } });
+        toIntruder.setOnClickListener(v -> { SprigNavigation.start(this, new Intent(this, IntruderActivity.class).putExtra("seed_url", exchange.url).putExtra("exchange_id", exchange.id)); if (dismiss != null) dismiss.run(); });
+        toScanner.setOnClickListener(v -> { SprigNavigation.start(this, new Intent(this, ScannerActivity.class).putExtra("seed_url", exchange.url).putExtra("exchange_id", exchange.id)); if (dismiss != null) dismiss.run(); });
+        copy.setOnClickListener(v -> {
+            ClipboardManager clipboard = (ClipboardManager)getSystemService(Context.CLIPBOARD_SERVICE);
+            clipboard.setPrimaryClip(ClipData.newPlainText(UiText.get(R.string.ui_captured_http_message_f6634), full[request.isChecked() ? 0 : 1]));
+            toast(exchange.truncated ? UiText.get(R.string.ui_copied_captured_bytes_omitted_content_is_unavailable_e3f41) : UiText.get(R.string.ui_complete_captured_message_copied_743e9));
+        });
+        actions.addView(toRepeater); actions.addView(toIntruder); actions.addView(toScanner); actions.addView(copy);
+        addMargin(body, actions, 8);
+        return body;
+    }
+
+    private Chip actionChip(String title, GlyphDrawable.Kind kind, boolean enabled) {
+        Chip chip = new Chip(this); chip.setText(title); chip.setTextSize(12); chip.setCheckable(false); chip.setEnsureMinTouchTargetSize(true);
+        chip.setChipIcon(icon(kind, PRIMARY)); chip.setChipIconSize(dp(18)); chip.setChipIconVisible(true);
+        chip.setChipBackgroundColor(ColorStateList.valueOf(SURFACE_HIGH)); chip.setTextColor(enabled ? PRIMARY : MUTED); chip.setChipStrokeWidth(0); chip.setChipCornerRadius(dp(12));
+        chip.setEnabled(enabled); chip.setAlpha(enabled ? 1f : 0.5f); return chip;
     }
 
     /** Same size as the per-side capture limit, so a decoded view is never larger to show or copy than a raw capture could be. */
@@ -1053,6 +1338,8 @@ public final class MainActivity extends AppCompatActivity {
         TrafficAdapter() { setHasStableIds(true); }
         void submit(List<Exchange> next,androidx.recyclerview.widget.DiffUtil.DiffResult diff) { items = next; diff.dispatchUpdatesTo(this); }
         @Override public long getItemId(int position) { return items.get(position).id; }
+        /** Redraws one row, for example to move the selection outline. */
+        void refreshRow(long id) { for (int i = 0; i < items.size(); i++) if (items.get(i).id == id) { notifyItemChanged(i); return; } }
         @NonNull @Override public TrafficHolder onCreateViewHolder(@NonNull ViewGroup parent, int type) {
             MaterialCardView card = card(SURFACE, 17); RecyclerView.LayoutParams params = new RecyclerView.LayoutParams(-1, -2); params.bottomMargin = dp(8); card.setLayoutParams(params);
             LinearLayout body = column(); body.setPadding(dp(14), dp(12), dp(14), dp(12));
@@ -1070,6 +1357,8 @@ public final class MainActivity extends AppCompatActivity {
             h.status.setText(tunnel && !hasError(e) ? "TCP" : e.status == 0 ? "ERR" : e.status + ""); h.status.setTextColor(hasError(e) ? ERROR : tunnel ? MUTED : (e.status >= 300 ? AMBER : PRIMARY));
             String host = uri.getHost() == null ? safe(e.url) : uri.getHost(); if (tunnel && uri.getPort() != -1) host += ":" + uri.getPort();
             h.host.setText(getString(R.string.raw_pair,connectionLabel(e),host)); h.timing.setText(tunnel?getString(R.string.duration_ms,e.durationMillis):getString(R.string.duration_and_bytes,e.durationMillis,bytes(e.responseBody==null?0:e.responseBody.length)));
+            boolean selected = detailPane != null && e.id == selectedExchangeId; MaterialCardView card = (MaterialCardView) h.itemView;
+            card.setStrokeColor(PRIMARY); card.setStrokeWidth(selected ? dp(2) : 0); card.setActivated(selected);
             h.itemView.setOnClickListener(v -> showExchange(e));
         }
         @Override public int getItemCount() { return items.size(); }
@@ -1079,9 +1368,10 @@ public final class MainActivity extends AppCompatActivity {
         final TextView method, path, status, host, timing;
         TrafficHolder(View view, TextView method, TextView path, TextView status, TextView host, TextView timing) { super(view); this.method = method; this.path = path; this.status = status; this.host = host; this.timing = timing; }
     }
-    private static final class EditorDraft { boolean initialized; int decoderMode; String url, request, decoder, left, right, protocol; }
+    private static final class EditorDraft { boolean initialized; int decoderMode; String url, request, decoder, protocol; }
 
-    private void addPageTitle(LinearLayout body, String title, String subtitle) { TextView heading = text(title, 29, TEXT); heading.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL)); body.addView(heading); TextView sub = text(subtitle, 13, MUTED); addMargin(body, sub, 7); View gap = new View(this); body.addView(gap, new LinearLayout.LayoutParams(1, dp(24))); }
+    private void addCompactTitle(LinearLayout body, String title, String subtitle) { TextView heading = text(title, 22, TEXT); heading.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL)); ViewCompat.setAccessibilityHeading(heading, true); body.addView(heading); TextView sub = text(subtitle, 12, MUTED); sub.setLineSpacing(dp(2), 1); addMargin(body, sub, 5); }
+    private void addPageTitle(LinearLayout body, String title, String subtitle) { TextView heading = text(title, 29, TEXT); heading.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL)); ViewCompat.setAccessibilityHeading(heading, true); body.addView(heading); TextView sub = text(subtitle, 13, MUTED); sub.setLineSpacing(dp(2), 1); addMargin(body, sub, 7); View gap = new View(this); body.addView(gap, new LinearLayout.LayoutParams(1, dp(24))); }
     private LinearLayout scrollColumn() { LinearLayout body = column(); body.setPadding(dp(20), dp(6), dp(20), dp(30)); return body; }
     private View asScroll(LinearLayout body) { ScrollView scroll = new ScrollView(this); scroll.setFillViewport(true); scroll.setClipToPadding(false); scroll.addView(body, new ScrollView.LayoutParams(-1, -2)); return scroll; }
     private LinearLayout column() { LinearLayout layout = new LinearLayout(this); layout.setOrientation(LinearLayout.VERTICAL); return layout; }
@@ -1110,7 +1400,7 @@ public final class MainActivity extends AppCompatActivity {
         wrap.addView(edit, new LinearLayout.LayoutParams(-1, -2)); return wrap;
     }
     private EditText rawEditor(String value, int lines) { EditText edit = new EditText(this); edit.setSaveEnabled(false); edit.setTextColor(TEXT); edit.setBackground(round(SURFACE_HIGH, 14)); edit.setTextSize(11); edit.setTypeface(Typeface.MONOSPACE); edit.setMinLines(lines); edit.setMaxLines(lines); edit.setGravity(Gravity.TOP); edit.setPadding(dp(12), dp(12), dp(12), dp(12)); edit.setHorizontallyScrolling(true); edit.setFilters(new InputFilter[]{new InputFilter.LengthFilter(EDIT_LIMIT)}); edit.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS); edit.setTypeface(Typeface.MONOSPACE); edit.setText(value); return edit; }
-    private View empty(GlyphDrawable.Kind kind, String title, String subtitle) { LinearLayout panel = column(); panel.setGravity(Gravity.CENTER); panel.setPadding(dp(12), dp(20), dp(12), dp(20)); TextView mark = text("", 24, PRIMARY); mark.setGravity(Gravity.CENTER); mark.setPadding(dp(17), dp(17), dp(17), dp(17)); mark.setCompoundDrawablesWithIntrinsicBounds(icon(kind, PRIMARY), null, null, null); mark.setBackground(round(SURFACE_HIGH, 22)); panel.addView(mark, new LinearLayout.LayoutParams(dp(59), dp(59))); TextView headline = text(title, 16, TEXT); headline.setGravity(Gravity.CENTER); addMargin(panel, headline, 16); TextView description = text(subtitle, 12, MUTED); description.setGravity(Gravity.CENTER); description.setLineSpacing(dp(5), 1); addMargin(panel, description, 9); return panel; }
+    private View empty(GlyphDrawable.Kind kind, String title, String subtitle, View... actions) { LinearLayout panel = column(); panel.setGravity(Gravity.CENTER); panel.setPadding(dp(12), dp(20), dp(12), dp(20)); TextView mark = text("", 24, PRIMARY); mark.setGravity(Gravity.CENTER); mark.setPadding(dp(17), dp(17), dp(17), dp(17)); mark.setCompoundDrawablesWithIntrinsicBounds(icon(kind, PRIMARY), null, null, null); mark.setBackground(round(SURFACE_HIGH, 22)); mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO); panel.addView(mark, new LinearLayout.LayoutParams(dp(59), dp(59))); TextView headline = text(title, 16, TEXT); headline.setGravity(Gravity.CENTER); addMargin(panel, headline, 16); TextView description = text(subtitle, 12, MUTED); description.setGravity(Gravity.CENTER); description.setLineSpacing(dp(5), 1); addMargin(panel, description, 9); for (int i = 0; i < actions.length; i++) panel.addView(actions[i], spaced(-2, -2, i == 0 ? 16 : 8)); return panel; }
     private void addMargin(LinearLayout parent, View child, int top) { parent.addView(child, spaced(-1, -2, top)); }
     private LinearLayout.LayoutParams spaced(int width, int height, int top) { LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(width, height); params.topMargin = dp(top); return params; }
     private ColorStateList navColors() { return new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}}, new int[]{PRIMARY, MUTED}); }
@@ -1135,5 +1425,4 @@ public final class MainActivity extends AppCompatActivity {
     private static String bodyText(byte[] body) { if (body == null || body.length == 0) return ""; return new String(body, StandardCharsets.ISO_8859_1); }
     private static String toHex(byte[] bytes) { char[] hex = "0123456789abcdef".toCharArray(), out = new char[bytes.length * 2]; for (int i = 0; i < bytes.length; i++) { out[i * 2] = hex[(bytes[i] & 0xff) >>> 4]; out[i * 2 + 1] = hex[bytes[i] & 15]; } return new String(out); }
     private static byte[] fromHex(String input) { String value = input.replaceAll("\\s", ""); if ((value.length() & 1) != 0) throw new IllegalArgumentException(UiText.get(R.string.ui_hex_input_must_have_an_even_number_of_characters_f751d)); byte[] out = new byte[value.length() / 2]; for (int i = 0; i < out.length; i++) { int high = Character.digit(value.charAt(i * 2), 16), low = Character.digit(value.charAt(i * 2 + 1), 16); if (high < 0 || low < 0) throw new IllegalArgumentException(UiText.get(R.string.ui_invalid_hexadecimal_character_af330)); out[i] = (byte)((high << 4) | low); } return out; }
-    private static CharSequence diff(String[] a, String[] b) { int[][] lcs = new int[a.length + 1][b.length + 1]; for (int i = a.length - 1; i >= 0; i--) for (int j = b.length - 1; j >= 0; j--) lcs[i][j] = a[i].equals(b[j]) ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]); SpannableStringBuilder result = new SpannableStringBuilder(); int i = 0, j = 0; while (i < a.length || j < b.length) { int start = result.length(), color; if (i < a.length && j < b.length && a[i].equals(b[j])) { result.append("  ").append(a[i++]).append('\n'); j++; color = MUTED; } else if (j < b.length && (i == a.length || lcs[i][j + 1] >= lcs[i + 1][j])) { result.append("+ ").append(b[j++]).append('\n'); color = PRIMARY; } else { result.append("− ").append(a[i++]).append('\n'); color = ERROR; } result.setSpan(new ForegroundColorSpan(color), start, result.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE); } return result; }
 }

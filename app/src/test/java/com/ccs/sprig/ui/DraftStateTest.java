@@ -7,7 +7,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
 
-import com.google.android.material.bottomnavigation.BottomNavigationView;
+import com.google.android.material.navigation.NavigationBarView;
 
 import com.ccs.sprig.SprigApp;
 
@@ -30,7 +30,7 @@ public class DraftStateTest {
     @Test public void largeRequestDraftStaysOutOfSavedStateAndSurvivesRecreation() {
         try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
             View root = controller.get().getWindow().getDecorView();
-            BottomNavigationView navigation = find(root, BottomNavigationView.class);
+            NavigationBarView navigation = find(root, NavigationBarView.class);
             assertNotNull(navigation);
             for (int i = 0; i < navigation.getMenu().size(); i++) {
                 if ("Repeater".contentEquals(navigation.getMenu().getItem(i).getTitle())) {

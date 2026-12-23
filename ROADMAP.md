@@ -111,14 +111,15 @@
 
 ## Етап 0.6 — збереження проєктів і щоденна робота · P1
 
-- [x] Проєкти: явне створення, відкриття, перейменування, архівування, видалення; [межі й формат](docs/PROJECTS.md).
+- [x] Проєкти в `Documents/Sprig/projects`, захищені паролем: явне створення, відкриття, перейменування, імпорт, експорт, видалення; старі внутрішні проєкти переносяться лише за дією користувача; архівування прибрано; [межі й формат](docs/PROJECTS.md).
 - [ ] Версійована схема локального сховища та перевірені міграції.
   - [x] Schema v1, authenticated decode, відмова без зміни файлу для невідомої версії; попередніх project schemas немає.
   - [ ] Міграції при появі наступної версії схеми.
 - [ ] Дискові квоти, retention, crash recovery, індекси, пагінація та фоновий пошук.
 - [ ] Політика шифрування секретів із Android Keystore, explicit export/import і backup policy.
   - [x] Explicit local AES-GCM project save/open, Android Keystore key, no-backup storage, atomic replace, квоти й обробка пошкоджених файлів.
-  - [ ] Переносимий project import/export і окрема політика міграції ключів.
+  - [x] Переносимий import/export `.sprig`: із паролем (PBKDF2-HMAC-SHA256 + AES-256-GCM) або без пароля після попередження; запам'ятовані ключі не переносяться, на іншому пристрої потрібен пароль. Evidence: `ProjectFoldersTest`, `ProjectsActivityTest`, планшет SM-T720 23.12.2026 ([VALIDATION](docs/VALIDATION.md#проєкти-в-документах)).
+  - [ ] Зміна пароля проєкту без повторного збереження під новою назвою.
 - [ ] Відновлення drafts/results після process death; network jobs не відновлювати автоматично без визначеної політики.
 - [ ] Site map: host/path/method, параметри, content types, findings, scope include/exclude.
 - [ ] Нотатки, tags, bookmarks, пошук у request/response, фільтри, збережені представлення.
@@ -233,6 +234,8 @@
 
 - [x] Вбудований браузер інспекції на System WebView через локальний проксі, довіра лише власному CA для точного хоста, без прямого fallback — JVM/Robolectric тести, одна сесія на емуляторі API 33 і одна на Pixel 7a (Android 17, debug).
 - [x] Пасивний site map з лімітами; match/replace правила з перевіркою незмінності маршруту й TLS-ідентичності; розкодований перегляд gzip/deflate/brotli — JVM тести.
+- [x] Завантаження сторінок у вбудованому браузері: черга замість відмов, повторне використання з'єднань у межах одного клієнта, один екран браузера — `BrowserTrafficTest`, `Http2ProxyTest`, замір на SM-T720 ([VALIDATION.md](docs/VALIDATION.md#оптимізація-вбудованого-браузера)).
+- [ ] Потокова передача відповідей у браузер без повної буферизації; замір HTTPS/HTTP/2 на пристрої.
 - [ ] Device/instrumented перевірка браузера (API 26–28, release build, process death, тривалі сесії, VPN + браузер одночасно, інші виробники).
 - [ ] Вкладки, завантаження/вивантаження за явною дією, client certificates.
 - [ ] Захист приватного ключа CA через Android Keystore з міграцією.
@@ -252,6 +255,17 @@
 - [x] Device-сесія нових інструментів на планшеті Samsung SM-T720 (LineageOS 22 / Android 15, WebView 156) з локальною фікстурою; знайдені дефекти виправлено й повторно перевірено — [PRODUCTION_READINESS.md](docs/PRODUCTION_READINESS.md#device-session-21-december-2026).
 - [ ] Device-перевірка на телефоні й з rotation, Intruder/parallel groups і HTML-звіту цього набору, OAST із реальним Collaborator, deflate з іншими браузерами, journal після process death.
 - [ ] Перевірки server-side prototype pollution, access control і browser-confirmed XSS.
+
+## Навігація й інтерфейс для початківців (після 0.3 Preview)
+
+Структура екранів, межі й відомі обмеження: [docs/UI_NAVIGATION.md](docs/UI_NAVIGATION.md). Ця частина не змінює мережеве ядро.
+
+- [x] Розділи Огляд · Ціль · Проксі (HTTP history, Intercept, WebSockets, Match and replace) · Repeater · Intruder · Scanner · Інструменти; власні палітра й гліфи Sprig — `NavigationLayoutTest`, `MainActivityTest`.
+- [x] Телефон: нижня панель із 5 пунктів і ⚙ у верхній панелі; планшет/landscape ≥600 dp: rail із 7 пунктів і ⚙ у заголовку rail, також на екранах інструментів; перехід не завершує активні атаки — `NavigationLayoutTest`.
+- [x] Планшет: історія й запит/відповідь поруч, Repeater request|response, Ціль site map|scope; дії «Надіслати в Repeater / Intruder / Scanner» прямо в запиті — `NavigationLayoutTest`.
+- [x] Каталог інструментів за групами з поясненням «що робить / коли вживати / чи надсилає запити», кнопка «?» на екранах інструментів, чекліст «Перші кроки» за фактичним станом, порожні стани з кнопкою наступного кроку; EN/UK.
+- [x] Планшет SM-T720: альбомна й портретна орієнтація, масштаб шрифту 1.3, клавіатура в історії; перехід браузер → історія → Repeater на локальній фікстурі — [VALIDATION.md](docs/VALIDATION.md#навігація-й-інтерфейс-для-початківців).
+- [ ] Нова навігація з TalkBack і на телефоні (на пристрої).
 
 ## Дослідження після основних етапів · P2/P3
 

@@ -10,7 +10,7 @@ import android.graphics.drawable.Drawable;
 
 /** Small, resolution-independent icons with a shared visual weight. */
 final class GlyphDrawable extends Drawable {
-    enum Kind { SHIELD, TRAFFIC, PAUSE, SEND, TOOLS, SETTINGS, PLAY, STOP, SEARCH, EXPORT, COPY, TRASH, CERTIFICATE, CLOSE, ARROW, CHECK, GLOBE, FILTER }
+    enum Kind { SHIELD, TRAFFIC, PAUSE, SEND, TOOLS, SETTINGS, PLAY, STOP, SEARCH, EXPORT, COPY, TRASH, CERTIFICATE, CLOSE, ARROW, CHECK, GLOBE, FILTER, DASHBOARD, TARGET, INTRUDER, SCANNER, HELP }
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Kind kind;
     private final int size;
@@ -64,6 +64,24 @@ final class GlyphDrawable extends Drawable {
             case ARROW: line(canvas, 4, 12, 20, 12); line(canvas, 14, 6, 20, 12); line(canvas, 20, 12, 14, 18); break;
             case CHECK: line(canvas, 4, 12, 9, 17); line(canvas, 9, 17, 20, 6); break;
             case GLOBE: canvas.drawCircle(12, 12, 9, paint); canvas.drawOval(8, 3, 16, 21, paint); line(canvas, 3, 12, 21, 12); line(canvas, 5, 7, 19, 7); line(canvas, 5, 17, 19, 17); break;
+            case DASHBOARD:
+                canvas.drawRoundRect(4, 4, 11, 11, 2, 2, paint); canvas.drawRoundRect(13, 4, 20, 11, 2, 2, paint);
+                canvas.drawRoundRect(4, 13, 11, 20, 2, 2, paint); canvas.drawRoundRect(13, 13, 20, 20, 2, 2, paint); break;
+            case TARGET:
+                canvas.drawCircle(12, 12, 8, paint); canvas.drawCircle(12, 12, 3.5f, paint);
+                line(canvas, 12, 1.5f, 12, 5); line(canvas, 12, 19, 12, 22.5f); line(canvas, 1.5f, 12, 5, 12); line(canvas, 19, 12, 22.5f, 12); break;
+            case INTRUDER:
+                line(canvas, 3, 6, 15, 6); line(canvas, 12, 3, 15, 6); line(canvas, 15, 6, 12, 9);
+                line(canvas, 3, 12, 21, 12); line(canvas, 18, 9, 21, 12); line(canvas, 21, 12, 18, 15);
+                line(canvas, 3, 18, 15, 18); line(canvas, 12, 15, 15, 18); line(canvas, 15, 18, 12, 21); break;
+            case SCANNER:
+                p.moveTo(3, 8); p.lineTo(3, 3); p.lineTo(8, 3); p.moveTo(16, 3); p.lineTo(21, 3); p.lineTo(21, 8);
+                p.moveTo(21, 16); p.lineTo(21, 21); p.lineTo(16, 21); p.moveTo(8, 21); p.lineTo(3, 21); p.lineTo(3, 16);
+                canvas.drawPath(p, paint); line(canvas, 6, 12, 18, 12); break;
+            case HELP:
+                canvas.drawCircle(12, 12, 9, paint);
+                p.moveTo(9.5f, 9.5f); p.cubicTo(9.5f, 6.5f, 14.5f, 6.5f, 14.5f, 9.5f); p.cubicTo(14.5f, 11.5f, 12, 11.5f, 12, 14);
+                canvas.drawPath(p, paint); line(canvas, 12, 17, 12, 17.2f); break;
             case FILTER: line(canvas, 3, 5, 21, 5); line(canvas, 6, 12, 18, 12); line(canvas, 9, 19, 15, 19); break;
         }
         canvas.restore();
