@@ -45,6 +45,7 @@
 <string name="projects_export_plain">Без пароля</string>
 <string name="projects_export_plain_warning">Експортований файл не буде зашифровано. Будь-хто, хто його отримає, зможе прочитати перехоплені cookies, токени й паролі. Все одно експортувати?</string>
 <string name="projects_exported">Проєкт експортовано</string>
+<string name="projects_export_interrupted">Нічого не експортовано: Sprig перезапустився, поки ви вибирали файл. Експортуйте проєкт ще раз.</string>
 <string name="projects_import_title">Імпорт «%1$s»</string>
 <string name="projects_import_detail">«Перемістити» кладе проєкт у Documents/Sprig/projects і видаляє вихідний файл. «Копіювати» залишає оригінал.</string>
 <string name="projects_import_plain">Цей файл не зашифровано. Задайте пароль для копії в Документах.</string>

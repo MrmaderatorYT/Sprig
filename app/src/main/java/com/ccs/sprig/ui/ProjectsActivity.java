@@ -679,9 +679,10 @@ public class ProjectsActivity extends AppCompatActivity {
         void export(Uri uri) {
             String name = exportName;
             boolean plain = exportPlain;
-            if (name == null) return;
             run(() -> {
                 try {
+                    // Android may restart Sprig while the picker is open; the new process does not know what to export.
+                    if (name == null) throw new UserMessage(R.string.projects_export_interrupted);
                     byte[] data = plain ? folders.plainCopy(name) : folders.encryptedCopy(name);
                     try (OutputStream out = getApplication().getContentResolver().openOutputStream(uri, "wt")) {
                         if (out == null) throw new IOException("Cannot write the exported file");

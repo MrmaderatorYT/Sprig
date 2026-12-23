@@ -1,8 +1,12 @@
 package com.ccs.sprig.ui;
 
 import android.Manifest;
+import android.content.ContentProvider;
+import android.content.ContentValues;
 import android.content.Intent;
+import android.database.Cursor;
 import android.net.Uri;
+import android.os.Bundle;
 import android.os.Looper;
 import android.view.View;
 import android.view.ViewGroup;
@@ -236,7 +240,36 @@ public class ProjectsActivityTest {
         }
     }
 
+    @Test public void exportInterruptedByAProcessRestartIsReportedAndLeavesNoFile() throws Exception {
+        Documents provider = Robolectric.setupContentProvider(Documents.class, "fixture.documents");
+        Uri created = Uri.parse("content://fixture.documents/document/Alpha.sprig");
+        try (ActivityController<TestActivity> controller = Robolectric.buildActivity(TestActivity.class).setup()) {
+            TestActivity activity = controller.get();
+            waitIdle(activity);
+            activity.testModel.export(created); // The picker's result reaches a process that never offered an export.
+            waitIdle(activity);
+            assertEquals(activity.getString(R.string.projects_error), title(latest()));
+            assertNotNull(findText(latest().getWindow().getDecorView(), activity.getString(R.string.projects_export_interrupted)));
+            assertEquals("The empty document must not look like a finished export", Collections.singletonList(created), provider.deleted);
+        }
+    }
+
     // ------------------------------------------------------------------ helpers
+
+    /** Records which documents Sprig asked the provider to delete. */
+    public static class Documents extends ContentProvider {
+        final List<Uri> deleted = Collections.synchronizedList(new ArrayList<>());
+        @Override public Bundle call(String method, String arg, Bundle extras) {
+            if ("android:deleteDocument".equals(method)) deleted.add(extras.getParcelable("uri"));
+            return new Bundle();
+        }
+        @Override public boolean onCreate() { return true; }
+        @Override public Cursor query(Uri uri, String[] columns, String selection, String[] arguments, String order) { return null; }
+        @Override public String getType(Uri uri) { return null; }
+        @Override public Uri insert(Uri uri, ContentValues values) { return null; }
+        @Override public int delete(Uri uri, String selection, String[] arguments) { return 0; }
+        @Override public int update(Uri uri, ContentValues values, String selection, String[] arguments) { return 0; }
+    }
 
     private static void idle() { Shadows.shadowOf(Looper.getMainLooper()).idle(); }
 

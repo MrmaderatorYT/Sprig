@@ -45,6 +45,7 @@
 <string name="projects_export_plain">Without password</string>
 <string name="projects_export_plain_warning">The exported file will not be encrypted. Anyone who gets it can read the captured cookies, tokens and passwords. Export anyway?</string>
 <string name="projects_exported">Project exported</string>
+<string name="projects_export_interrupted">Nothing was exported: Sprig restarted while you were choosing the file. Export the project again.</string>
 <string name="projects_import_title">Import “%1$s”</string>
 <string name="projects_import_detail">Move puts the project into Documents/Sprig/projects and deletes the original file. Copy keeps the original.</string>
 <string name="projects_import_plain">This file is not encrypted. Set a password for the copy kept in Documents.</string>

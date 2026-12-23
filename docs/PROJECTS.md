@@ -120,6 +120,6 @@ If any step fails, the new folder is removed and the private copy is kept. Nothi
   - deletion;
   - moving an older project into Documents.
 
-If an export fails after the picker created the target document, Sprig deletes that document so no empty or partial file is left.
+If an export fails after the picker created the target document, Sprig deletes that document so no empty or partial file is left. The same happens, with an explanation, when Android restarted Sprig while the picker was open.
 
 Device results for the shared-storage paths are in `VALIDATION.md`. Android 8–10 paths and the move behavior of other document providers are not device-verified.
