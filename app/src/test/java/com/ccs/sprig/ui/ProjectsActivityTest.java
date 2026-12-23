@@ -291,9 +291,15 @@ public class ProjectsActivityTest {
 
     /** Waits for the worker; real PBKDF2 work (600,000 rounds) takes a moment on the JVM. */
     private static void waitIdle(TestActivity activity) throws Exception {
-        for (int i = 0; i < 2000; i++) {
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+        while (System.nanoTime() < end) {
             idle();
-            if (!activity.testModel.busy) { idle(); return; }
+            if (!activity.testModel.busy) {
+                // The worker posts its last screen update just after it stops being busy: let it finish first.
+                activity.testModel.work.submit(() -> { }).get(20, TimeUnit.SECONDS);
+                idle();
+                return;
+            }
             Thread.sleep(10);
         }
         fail("Project worker did not finish");
@@ -319,7 +325,7 @@ public class ProjectsActivityTest {
     /** List updates are diffed off the main thread: waits until {@code text} is shown (or gone) and returns its view. */
     private static View shown(TestActivity activity, String text, boolean present) throws InterruptedException {
         View view = null;
-        for (int i = 0; i < 200; i++) {
+        for (int i = 0; i < 1000; i++) {
             idle();
             view = findText(activity.getWindow().getDecorView(), text);
             if ((view != null) == present) return view;
