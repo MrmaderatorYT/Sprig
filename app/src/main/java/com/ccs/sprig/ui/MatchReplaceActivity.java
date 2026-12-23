@@ -52,7 +52,10 @@ public final class MatchReplaceActivity extends AppCompatActivity {
         SprigViews.applyInsets(root, 16);
         MaterialButton back = SprigViews.textButton(this, "‹ " + getString(R.string.rules_title));
         back.setOnClickListener(v -> finish());
-        root.addView(back, new LinearLayout.LayoutParams(-2, -2));
+        LinearLayout header = SprigViews.row(this); header.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        header.addView(back, new LinearLayout.LayoutParams(0, -2, 1));
+        header.addView(SprigViews.helpButton(this, ToolCatalog.RULES), new LinearLayout.LayoutParams(SprigViews.dp(this, 48), SprigViews.dp(this, 48)));
+        root.addView(header, new LinearLayout.LayoutParams(-1, -2));
         TextView intro = SprigViews.text(this, getString(R.string.rules_intro), 12, SprigViews.MUTED);
         intro.setLineSpacing(dp(2), 1);
         root.addView(intro);
@@ -70,6 +73,7 @@ public final class MatchReplaceActivity extends AppCompatActivity {
         root.addView(list, SprigViews.spaced(this, -1, 0, 10));
         ((LinearLayout.LayoutParams) list.getLayoutParams()).weight = 1;
         setContentView(root);
+        SprigNavigation.attach(this, SprigNavigation.PROXY);
         loadSaved();
     }
 

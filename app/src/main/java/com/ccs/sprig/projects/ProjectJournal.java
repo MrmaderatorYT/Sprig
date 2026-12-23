@@ -44,10 +44,56 @@ public final class ProjectJournal {
     private final ProjectRepository.KeySource keySource;
 
     public ProjectJournal(File projectsDirectory, String projectId, ProjectRepository.KeySource keySource) throws IOException {
+        this(projectId, new File(projectsDirectory, projectId + ".journal"), keySource);
+    }
+
+    private ProjectJournal(String projectId, File directory, ProjectRepository.KeySource keySource) throws IOException {
         if (projectId == null || !projectId.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")) throw new IOException("Invalid project ID");
-        this.directory = new File(projectsDirectory, projectId + ".journal");
+        this.directory = directory;
         this.projectId = projectId;
         this.keySource = keySource;
+    }
+
+    /** A journal kept in an explicit directory, such as {@code journal/} inside a project folder in Documents. */
+    public static ProjectJournal at(File journalDirectory, String projectId, ProjectRepository.KeySource keySource) throws IOException {
+        return new ProjectJournal(projectId, journalDirectory, keySource);
+    }
+
+    /**
+     * Re-encrypts every complete record into an empty {@code target} journal of the same project, keeping
+     * segment and record positions (and so their associated data). Runs record by record; an interrupted
+     * tail is not copied. Worker threads only.
+     */
+    public void copyTo(ProjectJournal target) throws IOException {
+        if (!projectId.equals(target.projectId)) throw new IOException("Journal copy must keep the project ID");
+        if (!target.segments().isEmpty()) throw new IOException("Target journal is not empty");
+        List<File> segments = segments();
+        if (segments.isEmpty()) return;
+        if (!target.directory.isDirectory() && !target.directory.mkdirs()) throw new IOException("Cannot create project journal");
+        javax.crypto.SecretKey from = key(), to = target.key();
+        for (File segment : segments) {
+            int number = number(segment), records = countRecords(segment)[0];
+            File out = target.segmentFile(number);
+            try (DataInputStream in = new DataInputStream(new java.io.BufferedInputStream(new FileInputStream(segment), 65536));
+                 FileOutputStream output = new FileOutputStream(out)) {
+                readHeader(in);
+                output.write(HEADER);
+                for (int index = 0; index < records; index++) {
+                    int length = in.readInt();
+                    byte[] record = new byte[length];
+                    in.readFully(record);
+                    byte[] plain = ProjectCodec.encodeExchange(decrypt(from, record, number, index));
+                    try {
+                        byte[] sealed = target.encrypt(to, plain, number, index);
+                        output.write(new byte[]{(byte) (sealed.length >>> 24), (byte) (sealed.length >>> 16), (byte) (sealed.length >>> 8), (byte) sealed.length});
+                        output.write(sealed);
+                    } catch (GeneralSecurityException failed) {
+                        throw new IOException("Journal re-encryption failed", failed);
+                    } finally { Arrays.fill(plain, (byte) 0); }
+                }
+                output.getFD().sync();
+            }
+        }
     }
 
     File directory() { return directory; }

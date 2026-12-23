@@ -11,7 +11,7 @@ import android.view.ViewGroup;
 import android.widget.TextView;
 import com.ccs.sprig.R;
 import com.ccs.sprig.SprigApp;
-import com.google.android.material.bottomnavigation.BottomNavigationView;
+import com.google.android.material.navigation.NavigationBarView;
 import java.util.Arrays;
 import java.util.HashSet;
 import org.junit.Before;
@@ -86,7 +86,7 @@ public class SystemProxyStatusTest {
         EffectiveProxyConnectivity.effectiveProxy = ProxyInfo.buildDirectProxy("127.0.0.1", 8080);
         try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
             MainActivity activity = controller.get(); View root = activity.getWindow().getDecorView();
-            find(root, BottomNavigationView.class).setSelectedItemId(105);
+            activity.showDestination(105);
             assertNotNull(findText(root, activity.getString(R.string.proxy_loopback, "127.0.0.1", 8080)));
             assertNotNull(findText(root, activity.getString(R.string.proxy_loopback_hint)));
             findText(root, activity.getString(R.string.proxy_open_settings)).performClick();
@@ -119,7 +119,7 @@ public class SystemProxyStatusTest {
         EffectiveProxyConnectivity.effectiveProxy = ProxyInfo.buildPacProxy(Uri.parse("https://fixture.test/secret.pac?token=private"));
         try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
             MainActivity activity = controller.get(); View root = activity.getWindow().getDecorView();
-            find(root, BottomNavigationView.class).setSelectedItemId(105);
+            activity.showDestination(105);
             assertNotNull(findText(root, "Системний HTTP-проксі"));
             assertNotNull(findText(root, activity.getString(R.string.proxy_pac)));
             assertNotNull(findText(root, activity.getString(R.string.proxy_pac_hint)));

@@ -14,7 +14,7 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.lifecycle.ViewModelProvider;
 import com.ccs.sprig.R;
 import com.ccs.sprig.SprigApp;
-import com.google.android.material.bottomnavigation.BottomNavigationView;
+import com.google.android.material.navigation.NavigationBarView;
 import com.google.android.material.materialswitch.MaterialSwitch;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -44,10 +44,10 @@ public class AdaptiveWorkspaceTest {
         assertEquals("5 категорій",resources.getQuantityString(R.plurals.scanner_categories,5,5));
         assertEquals("Підключення…",resources.getString(R.string.ws_connecting));
         try(ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup()){
-            View root=controller.get().getWindow().getDecorView();BottomNavigationView nav=find(root,BottomNavigationView.class);assertNotNull(nav);
-            assertEquals(5,nav.getMenu().size());assertEquals("Трафік",nav.getMenu().getItem(0).getTitle().toString());
-            int tools=nav.getMenu().getItem(3).getItemId();nav.setSelectedItemId(tools);idle();assertEquals(tools,nav.getSelectedItemId());
-            assertEquals("Інструменти",nav.getMenu().getItem(3).getTitle().toString());
+            View root=controller.get().getWindow().getDecorView();NavigationBarView nav=find(root,NavigationBarView.class);assertNotNull(nav);
+            assertEquals(5,nav.getMenu().size());assertEquals("Огляд",nav.getMenu().getItem(0).getTitle().toString());assertEquals("Проксі",nav.getMenu().getItem(1).getTitle().toString());
+            int tools=nav.getMenu().getItem(4).getItemId();nav.setSelectedItemId(tools);idle();assertEquals(tools,nav.getSelectedItemId());
+            assertEquals("Інструменти",nav.getMenu().getItem(4).getTitle().toString());
         }
     }
 
@@ -85,7 +85,8 @@ public class AdaptiveWorkspaceTest {
     @Test @Config(qualifiers="sw600dp-w1280dp-h800dp-land-xhdpi")
     public void tabletNavigationAndIntruderTabsRecreateWithoutDispatch() throws Exception {
         try(ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup()){
-            View decor=controller.get().getWindow().getDecorView();BottomNavigationView nav=find(decor,BottomNavigationView.class);assertNotNull(nav);
+            View decor=controller.get().getWindow().getDecorView();NavigationBarView nav=find(decor,com.google.android.material.navigationrail.NavigationRailView.class);assertNotNull(nav);
+            assertEquals(7,nav.getMenu().size());
             for(int i=0;i<nav.getMenu().size();i++){nav.setSelectedItemId(nav.getMenu().getItem(i).getItemId());idle();layout(decor,1280,800);assertTrue(nav.isShown());}
         }
         try(ActivityController<IntruderActivity> controller=Robolectric.buildActivity(IntruderActivity.class).setup()){

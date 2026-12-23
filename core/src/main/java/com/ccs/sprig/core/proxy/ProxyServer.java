@@ -56,7 +56,23 @@ public final class ProxyServer {
     private static final int KEEP_ALIVE_IDLE_TIMEOUT = 5_000;
     private static final int CAPTURE_LIMIT = 512 * 1024;
     private int connectionLimit = 8;
-    private Semaphore requestBudget = new Semaphore(8);
+    /**
+     * Client connections are mostly idle keep-alive sockets, so they get more room than origin exchanges. A WebView
+     * opens at most 32 connections to one proxy; a few more may wait, and idle ones are closed to admit them.
+     */
+    private static final int CLIENT_CONNECTIONS = 32, CLIENT_QUEUE = 32;
+    /** Every stream of every client connection (8 each) fits, so an HTTP/2 stream waits instead of being refused. */
+    private static final int STREAM_QUEUE = CLIENT_CONNECTIONS * 8;
+    /** Proxied requests wait this long for a free origin exchange; tools still fail at once and may retry. */
+    private static final int ADMISSION_WAIT_SECONDS = 30;
+    private Semaphore requestBudget = new Semaphore(8, true);
+    /**
+     * More client connections must not mean more buffered bodies: request bytes stay within what one full body per
+     * origin exchange needs, and HTTP/1 responses held until the client has read them within two per exchange
+     * (HTTP/2 ones are bounded the same way by streamWorkers).
+     */
+    private Semaphore requestBytes = new Semaphore(8 * HttpCodec.MAX_BODY, true), heldResponses = new Semaphore(16, true);
+    private final Semaphore interceptSlots = new Semaphore(InterceptController.MAX_PENDING, true);
     private int inFlightRequests;
     private final SessionStore store;
     private final InterceptController intercept;
@@ -66,10 +82,12 @@ public final class ProxyServer {
     private final java.util.function.Supplier<Socket> socketFactory;
     private final Set<Socket> sockets = Collections.newSetFromMap(new ConcurrentHashMap<Socket, Boolean>());
     private final Http1Pool http1Pool=new Http1Pool(socket->{sockets.remove(socket);close(socket);});
+    private final java.util.LinkedHashSet<Socket> idleClients=new java.util.LinkedHashSet<>();
+    private final java.util.concurrent.atomic.AtomicInteger idleUpstreams=new java.util.concurrent.atomic.AtomicInteger();
     private volatile boolean mitmEnabled = true;
     private volatile Set<String> scope = Collections.emptySet();
     private volatile ServerSocket listener;
-    private ExecutorService workers;
+    private volatile ThreadPoolExecutor workers;
     private ExecutorService pumps;
     private ExecutorService streamWorkers;
     private volatile Http3Client http3Client;
@@ -127,14 +145,16 @@ public final class ProxyServer {
     }
     public void setMatchReplaceRules(MatchReplaceRules rules) { matchReplace = rules == null ? MatchReplaceRules.EMPTY : rules; }
     public MatchReplaceRules getMatchReplaceRules() { return matchReplace; }
-    /** Configure while stopped; limits apply to both connection workers and raw tunnel pumps. */
+    /** Configure while stopped; limits concurrent origin exchanges of capture and tools together. */
     public synchronized void setConnectionLimit(int limit) {
         if (limit < 1 || limit > 8) throw new IllegalArgumentException("Connection limit must be between 1 and 8");
         if (listener != null && !listener.isClosed()) throw new IllegalStateException("Stop the proxy before changing its connection limit");
         if (inFlightRequests != 0) throw new IllegalStateException("Wait for active requests before changing the connection limit");
         if (webSockets.hasActive()) throw new IllegalStateException("Close WebSockets before changing the connection limit");
         connectionLimit = limit;
-        requestBudget = new Semaphore(limit);
+        requestBudget = new Semaphore(limit, true);
+        requestBytes = new Semaphore(limit * HttpCodec.MAX_BODY, true);
+        heldResponses = new Semaphore(limit * 2, true);
         webSockets.setMaxSessions(Math.min(4, limit));
     }
     public void setScope(Set<String> hosts) {
@@ -156,11 +176,12 @@ public final class ProxyServer {
         server.setReuseAddress(true);
         try { server.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 32); }
         catch (IOException e) { close(server); throw e; }
-        workers = executor("sprig-proxy", connectionLimit);
-        pumps = executor("sprig-relay", connectionLimit);
-        streamWorkers = executor("sprig-http-stream", connectionLimit);
+        ThreadPoolExecutor acceptingWorkers = queued("sprig-proxy", CLIENT_CONNECTIONS, CLIENT_QUEUE);
+        workers = acceptingWorkers;
+        // Each raw tunnel already occupies a client worker, so its second direction needs a matching thread.
+        pumps = executor("sprig-relay", CLIENT_CONNECTIONS);
+        streamWorkers = queued("sprig-http-stream", connectionLimit * 2, STREAM_QUEUE);
         listener = server;
-        ExecutorService acceptingWorkers=workers;
         Thread accept = new Thread(() -> acceptLoop(server,acceptingWorkers), "sprig-proxy-accept");
         accept.setDaemon(true);
         accept.start();
@@ -426,7 +447,7 @@ public final class ProxyServer {
         return exchange;
     }
 
-    private void acceptLoop(ServerSocket server,ExecutorService acceptingWorkers) {
+    private void acceptLoop(ServerSocket server,ThreadPoolExecutor acceptingWorkers) {
         while (!server.isClosed()) {
             Socket client = null;
             try {
@@ -440,6 +461,7 @@ public final class ProxyServer {
                     sockets.add(client);
                     acceptingWorkers.execute(() -> handle(accepted));
                 }
+                if (clientsWaiting(acceptingWorkers)) closeOldestIdleClient();
             } catch (RejectedExecutionException e) {
                 if (client != null) {
                     try { sendError(client.getOutputStream(), 503, "Concurrent connection limit reached"); }
@@ -459,11 +481,12 @@ public final class ProxyServer {
         boolean transparentPlain = false;
         OutputStream output = null;
         boolean ownershipTransferred = false;
-        try {
+        // HTTP/1 clients send one request at a time, so one kept origin connection is enough.
+        try (UpstreamSession upstream = new UpstreamSession(1, idleUpstreams, this::discard); BodyLease body = new BodyLease(requestBytes)) {
             InputStream input = new BufferedInputStream(client.getInputStream(), 16 * 1024);
             output = client.getOutputStream();
             if (Http2Connection.hasPreface(input)) { serveHttp2(input, output, client, null, false); return; }
-            HttpCodec.Message first = HttpCodec.readRequest(input, output);
+            HttpCodec.Message first = HttpCodec.readRequest(input, output, body);
             if (first == null) return;
             if (first.method().equals("CONNECT")) {
                 boolean transparent = "1".equals(first.header("X-Sprig-Transparent"));
@@ -501,7 +524,7 @@ public final class ProxyServer {
             boolean completedTransaction = false;
             for (int transaction = 0; transaction < 1000 && !client.isClosed(); transaction++) {
                 if (first == null && completedTransaction && !awaitNextRequest(client, input)) return;
-                HttpCodec.Message request = first == null ? HttpCodec.readRequest(input, output) : first;
+                HttpCodec.Message request = first == null ? HttpCodec.readRequest(input, output, body) : first;
                 first = null;
                 if (request == null) return;
                 Target target = fixed == null ? targetFor(request) : fixed.withPath(request.startLine.split(" ", 3)[1]);
@@ -510,6 +533,7 @@ public final class ProxyServer {
                     target = target.withHost(logicalHost, false);
                 }
                 if (transparentPlain && !inScope(target.host)) {
+                    body.close(); // A tunnel may live long after its first request.
                     relay(client, input, output, target, request.raw());
                     return;
                 }
@@ -518,7 +542,8 @@ public final class ProxyServer {
                     return;
                 }
                 boolean shouldClose = "close".equalsIgnoreCase(request.header("Connection")) || request.startLine.endsWith("HTTP/1.0");
-                if (!transact(request, output, target, shouldClose)) return;
+                if (!transact(request, output, target, shouldClose, upstream)) return;
+                body.close();
                 if (shouldClose) return;
                 completedTransaction = true;
             }
@@ -536,7 +561,7 @@ public final class ProxyServer {
         long started = System.nanoTime(); Socket origin = null; boolean transferred = false, sent101 = false;
         try (WebSocketHub.Reservation reservation = webSockets.reserve()) {
             if (inScope(target.host) && intercept.isEnabled()) {
-                byte[] forwarded = intercept.intercept(exchange, request.raw());
+                byte[] forwarded = interceptInTurn(exchange, request.raw());
                 if (forwarded == null) { exchange.error = "Dropped by user"; sendError(clientOutput,403,exchange.error); return false; }
                 request = HttpCodec.parseEditedRequest(forwarded); target = target.withPath(request.startLine.split(" ",3)[1]);
                 exchange.url = socketUrl(target);
@@ -607,6 +632,7 @@ public final class ProxyServer {
     private static String socketUrl(Target target) {return (target.tls?"wss://":"ws://")+target.authority()+target.path;}
 
     private void serveHttp2(InputStream input, OutputStream output, Socket client, Target fixed, boolean transparentPlain) throws IOException {
+        try (UpstreamSession upstream = new UpstreamSession(connectionLimit, idleUpstreams, this::discard)) {
         Http2Connection.serve(input, output, client, streamWorkers, (request, host, scheme) -> {
             Target target;
             if (fixed == null) target = Target.authority(host, "https".equals(scheme) ? 443 : 80, "https".equals(scheme))
@@ -616,8 +642,9 @@ public final class ProxyServer {
                 target = fixed.withPath(request.startLine.split(" ", 3)[1]);
                 if (transparentPlain) target = target.withHost(Target.authority(host, 80, false).host, false);
             }
-            return dispatch(request, target, "HTTP/2");
-        });
+            return dispatch(request, target, "HTTP/2", upstream);
+        }, requestBytes);
+        }
     }
 
     /** Common decoded-message path used by HTTP/2 and the Java QUIC HTTP/3 endpoint. */
@@ -627,17 +654,17 @@ public final class ProxyServer {
         if (port < 1 || port > 65535) throw new IOException("Invalid origin port");
         Target target = new Target(host, connectIp == null || connectIp.isEmpty() ? host : connectIp,
                 port, tls, "/", true).withPath(request.startLine.split(" ", 3)[1]);
-        return dispatch(request, target, inboundProtocol);
+        return dispatch(request, target, inboundProtocol, null);
     }
 
-    private HttpCodec.Message dispatch(HttpCodec.Message request, Target target, String protocol) throws IOException {
+    private HttpCodec.Message dispatch(HttpCodec.Message request, Target target, String protocol, UpstreamSession upstream) throws IOException {
         Exchange exchange = begin(request, target);
         exchange.protocol = protocol;
         long started = System.nanoTime();
         try {
             if (request.header("Upgrade") != null) throw new IOException("Extended CONNECT and WebSocket editing are not supported");
             if (inScope(target.host) && intercept.isEnabled()) {
-                byte[] edited = intercept.intercept(exchange, request.raw());
+                byte[] edited = interceptInTurn(exchange, request.raw());
                 if (edited == null) {
                     exchange.error = "Dropped by user";
                     HttpCodec.Message dropped = errorMessage(403, exchange.error);
@@ -652,7 +679,7 @@ public final class ProxyServer {
             dropEmbedderHeader(request);
             MatchReplaceRules rules = inScope(target.host) ? matchReplace : MatchReplaceRules.EMPTY;
             if (rules.isActive()) rules.applyRequest(request, target.host);
-            HttpCodec.Message response = perform(request, target, exchange, "HTTP/3".equals(protocol) ? "HTTP/3" : "AUTO");
+            HttpCodec.Message response = performCaptured(request, target, exchange, "HTTP/3".equals(protocol) ? "HTTP/3" : "AUTO", upstream);
             HttpCodec.stripHopHeaders(response);
             if (rules.isActive() && rules.applyResponse(response, target.host)) HttpCodec.stripHopHeaders(response);
             int status = response.status();
@@ -667,28 +694,49 @@ public final class ProxyServer {
     }
 
     /** Only an idle gap before the first HTTP byte is an ordinary timeout; parsing keeps the full read timeout. */
-    private static boolean awaitNextRequest(Socket client, InputStream input) throws IOException {
+    private boolean awaitNextRequest(Socket client, InputStream input) throws IOException {
         client.setSoTimeout(KEEP_ALIVE_IDLE_TIMEOUT);
+        synchronized (idleClients) { idleClients.add(client); }
+        boolean arrived = false;
         try {
-            input.mark(1);
-            int first = input.read();
-            if (first < 0) return false;
-            input.reset();
-            return true;
-        } catch (SocketTimeoutException idle) {
-            return false;
-        } finally {
-            client.setSoTimeout(READ_TIMEOUT);
+            // A connection with nothing to do does not keep a worker that another client is waiting for.
+            if (!clientsWaiting(workers) || input.available() > 0) {
+                input.mark(1);
+                if (input.read() >= 0) { input.reset(); arrived = true; }
+            }
+        } catch (IOException ended) {
+            // Idle timeout, or closed between requests by either side or by closeOldestIdleClient: an ordinary keep-alive end.
+            arrived = false;
         }
+        // Once chosen for closing, a connection must not start its next request: the client could not learn the outcome
+        // and would send it again.
+        synchronized (idleClients) { arrived &= idleClients.remove(client); }
+        if (arrived) client.setSoTimeout(READ_TIMEOUT);
+        return arrived;
     }
 
-    private boolean transact(HttpCodec.Message request, OutputStream output, Target target, boolean shouldClose) throws IOException {
+    private static boolean clientsWaiting(ThreadPoolExecutor pool) {
+        return !pool.getQueue().isEmpty() && pool.getActiveCount() >= CLIENT_CONNECTIONS;
+    }
+
+    /** Clients reopen an idle keep-alive connection when they need it; a waiting new connection cannot proceed otherwise. */
+    private void closeOldestIdleClient() {
+        Socket oldest = null;
+        synchronized (idleClients) {
+            java.util.Iterator<Socket> clients = idleClients.iterator();
+            if (clients.hasNext()) { oldest = clients.next(); clients.remove(); }
+        }
+        close(oldest);
+    }
+
+    private boolean transact(HttpCodec.Message request, OutputStream output, Target target, boolean shouldClose, UpstreamSession upstream) throws IOException {
         Exchange exchange = begin(request, target);
         long started = System.nanoTime();
+        Semaphore held = null;
         try {
             if (request.header("Upgrade") != null) throw new IOException("Protocol upgrades and WebSockets are not inspected in this version");
             if (inScope(target.host) && intercept.isEnabled()) {
-                byte[] forwarded = intercept.intercept(exchange, request.raw());
+                byte[] forwarded = interceptInTurn(exchange, request.raw());
                 if (forwarded == null) {
                     exchange.error = "Dropped by user";
                     sendError(output, 403, exchange.error);
@@ -705,7 +753,10 @@ public final class ProxyServer {
             dropEmbedderHeader(request);
             MatchReplaceRules rules = inScope(target.host) ? matchReplace : MatchReplaceRules.EMPTY;
             if (rules.isActive()) rules.applyRequest(request, target.host);
-            HttpCodec.Message response = perform(request, target, exchange);
+            Semaphore slots = heldResponses;
+            await(slots, 1, ADMISSION_WAIT_SECONDS, "no free response buffer");
+            held = slots;
+            HttpCodec.Message response = performCaptured(request, target, exchange, "AUTO", upstream);
             HttpCodec.stripHopHeaders(response);
             if (rules.isActive() && rules.applyResponse(response, target.host)) HttpCodec.stripHopHeaders(response);
             int status = response.status();
@@ -721,22 +772,22 @@ public final class ProxyServer {
             sendError(output, 502, exchange.error);
             return false;
         } finally {
+            if (held != null) held.release();
             exchange.durationMillis = elapsed(started);
             store.recordOwned(exchange);
         }
     }
 
-    private HttpCodec.Message perform(HttpCodec.Message request, Target target, Exchange exchange) throws IOException {
-        return perform(request, target, exchange, "AUTO");
-    }
-
-    private HttpCodec.Message perform(HttpCodec.Message request, Target target, Exchange exchange, String protocol) throws IOException {
-        return perform(request,target,exchange,protocol,false);
+    /** Proxied traffic waits for admission: a page asks for many resources at once and cannot retry a refusal. */
+    private HttpCodec.Message performCaptured(HttpCodec.Message request, Target target, Exchange exchange, String protocol, UpstreamSession upstream) throws IOException {
+        Semaphore budget = awaitRequestBudget();
+        try { return performGranted(request, target, exchange, protocol, false, upstream); }
+        finally { releaseRequestBudget(budget); }
     }
 
     private HttpCodec.Message perform(HttpCodec.Message request, Target target, Exchange exchange, String protocol, boolean preserveHost) throws IOException {
         Semaphore budget = acquireRequestBudget();
-        try { return performGranted(request, target, exchange, protocol, preserveHost); }
+        try { return performGranted(request, target, exchange, protocol, preserveHost, null); }
         finally { releaseRequestBudget(budget); }
     }
 
@@ -746,9 +797,36 @@ public final class ProxyServer {
         if(!budget.tryAcquire())throw new IOException("Sprig is busy: maximum "+connectionLimit+" concurrent upstream exchanges");
         inFlightRequests++;return budget;
     }
+    private Semaphore awaitRequestBudget() throws IOException {
+        CallCancellation.check();
+        Semaphore budget;
+        synchronized(this) {budget=requestBudget;inFlightRequests++;}
+        boolean granted=false;
+        try {await(budget,1,ADMISSION_WAIT_SECONDS,"no free origin exchange");granted=true;return budget;}
+        finally {if(!granted)synchronized(this){inFlightRequests--;}}
+    }
+    private static void await(Semaphore slots,int permits,long seconds,String reason) throws IOException {
+        try {if(!slots.tryAcquire(permits,seconds,TimeUnit.SECONDS))throw new IOException("Sprig is busy: "+reason+" within "+seconds+" s");}
+        catch(InterruptedException stopped) {Thread.currentThread().interrupt();throw new java.io.InterruptedIOException("Request cancelled while waiting");}
+    }
+    /** The Intercept queue shows 16 requests; the rest of a page's burst waits for a place in it. */
+    private byte[] interceptInTurn(Exchange exchange,byte[] raw) throws IOException {
+        await(interceptSlots,1,InterceptController.TIMEOUT_SECONDS,"Intercept queue full");
+        try {return intercept.intercept(exchange,raw);}finally{interceptSlots.release();}
+    }
+    /** Request-body bytes of one HTTP/1 client connection, held from before the body is read until its exchange ends. */
+    private static final class BodyLease implements HttpCodec.BodyGate, AutoCloseable {
+        private final Semaphore bytes;private int held;
+        BodyLease(Semaphore bytes) {this.bytes=bytes;}
+        @Override public void admit(int count) throws IOException {
+            if(count==0)return;
+            await(bytes,count,ADMISSION_WAIT_SECONDS,"no free request-body buffer");held+=count;
+        }
+        @Override public void close() {bytes.release(held);held=0;}
+    }
     private synchronized void releaseRequestBudget(Semaphore budget) {inFlightRequests--;budget.release();}
 
-    private HttpCodec.Message performGranted(HttpCodec.Message request, Target target, Exchange exchange, String protocol, boolean preserveHost) throws IOException {
+    private HttpCodec.Message performGranted(HttpCodec.Message request, Target target, Exchange exchange, String protocol, boolean preserveHost, UpstreamSession upstream) throws IOException {
         boolean poolable="HTTP/1.1".equals(protocol)&&("GET".equals(request.method())||"HEAD".equals(request.method()))
                 &&request.body.length==0&&request.header("Cookie")==null&&request.header("Authorization")==null
                 &&request.header("Proxy-Authorization")==null&&request.header("Upgrade")==null&&!connectionClose(request);
@@ -756,7 +834,7 @@ public final class ProxyServer {
         request.startLine = request.method() + " " + target.path + " HTTP/1.1";
         if ((!target.fixed && !preserveHost) || request.header("Host") == null) request.set("Host", target.authority());
         String requestAuthority=preserveHost && request.header("Host")!=null ? request.header("Host") : target.authority();
-        request.set("Connection", poolable?"keep-alive":"close");
+        request.set("Connection", poolable||upstream!=null?"keep-alive":"close");
         HttpCodec.normalizeLength(request, false);
         captureRequest(exchange, request);
         if ("HTTP/3".equals(protocol)) {
@@ -768,6 +846,7 @@ public final class ProxyServer {
                     : client.execute(target.host, target.connectHost, target.port, request);
         }
         if(poolable)return performPooledHttp1(request,target,exchange);
+        if(upstream!=null)return performOnSession(request,target,exchange,requestAuthority,upstream);
         Socket origin = connect(target, protocol);
         try {
             boolean h2 = origin instanceof SSLSocket ? "h2".equals(Alpn.selected((SSLSocket) origin)) : "HTTP/2".equals(protocol);
@@ -784,6 +863,59 @@ public final class ProxyServer {
         } finally { sockets.remove(origin); close(origin); }
     }
 
+    /** Reuses this client connection's own origin links. Only a safe, bodyless request may meet a stale link and be sent again. */
+    private HttpCodec.Message performOnSession(HttpCodec.Message request,Target target,Exchange exchange,String authority,UpstreamSession session)throws IOException {
+        String key=target.connectHost+"\n"+target.port+"\n"+target.tls+"\n"+target.host;
+        String method=request.method();
+        if(request.body.length==0&&("GET".equals(method)||"HEAD".equals(method)||"OPTIONS".equals(method))) {
+            UpstreamSession.Link kept=session.borrow(key);
+            if(kept!=null)try{return exchangeOn(kept,request,target,exchange,authority,session);}
+            catch(UpstreamSession.StaleException ended){CallCancellation.check();if(listener==null)throw ended;}
+        }
+        Socket origin=connect(target);
+        UpstreamSession.Link link;
+        try {
+            BufferedInputStream input=new BufferedInputStream(origin.getInputStream(),16*1024);
+            boolean h2=origin instanceof SSLSocket&&"h2".equals(Alpn.selected((SSLSocket)origin));
+            link=new UpstreamSession.Link(key,origin,input,h2?new Http2Connection.Client(input,origin.getOutputStream(),origin):null);
+        } catch(IOException|RuntimeException failure){discard(origin);throw failure;}
+        return exchangeOn(link,request,target,exchange,authority,session);
+    }
+
+    private HttpCodec.Message exchangeOn(UpstreamSession.Link link,HttpCodec.Message request,Target target,Exchange exchange,String authority,UpstreamSession session)throws IOException {
+        boolean reusable=false;
+        try {
+            HttpCodec.Message response;
+            if(link.http2!=null) {
+                exchange.upstreamProtocol="HTTP/2";
+                try{response=link.http2.exchange(request,authority,target.tls?"https":"http");}
+                catch(Http2Connection.NoResponseException ended){if(link.reused)throw new UpstreamSession.StaleException(ended);throw ended;}
+                reusable=link.http2.reusable();
+                return response;
+            }
+            try {
+                request.writeTo(link.socket.getOutputStream());
+                link.input.mark(1);
+                if(link.input.read()<0)throw new java.io.EOFException("Origin closed without a response");
+                link.input.reset();
+            } catch(SocketTimeoutException slow){throw slow;}
+            catch(IOException ended){if(link.reused)throw new UpstreamSession.StaleException(ended);throw ended;}
+            response=HttpCodec.readResponse(link.input,request.method());
+            exchange.upstreamProtocol=response.startLine.split(" ",2)[0];
+            reusable=reusable(request,response,link.input);
+            return response;
+        } finally {if(reusable)session.offer(link);else discard(link.socket);}
+    }
+
+    /** Rejects buffered surplus as well as EOF-delimited, upgraded, closing or HTTP/1.0 responses. */
+    private static boolean reusable(HttpCodec.Message request,HttpCodec.Message response,InputStream input)throws IOException {
+        boolean framed="HEAD".equals(request.method())||response.status()==204||response.status()==304
+                ||response.header("Content-Length")!=null||"chunked".equalsIgnoreCase(response.header("Transfer-Encoding"));
+        return framed&&!response.closeDelimited&&!connectionClose(response)&&response.startLine.startsWith("HTTP/1.1 ")&&input.available()==0;
+    }
+
+    private void discard(Socket socket){sockets.remove(socket);close(socket);}
+
     private static boolean connectionClose(HttpCodec.Message message){for(String[] header:message.headers)if(header[0].equalsIgnoreCase("Connection"))for(String value:header[1].split(","))if(value.trim().equalsIgnoreCase("close"))return true;return false;}
 
     private HttpCodec.Message performPooledHttp1(HttpCodec.Message request,Target target,Exchange exchange)throws IOException {
@@ -797,11 +929,7 @@ public final class ProxyServer {
             CallCancellation.check();BufferedInputStream input=lease.input();if(input==null)throw new java.io.InterruptedIOException("Request cancelled");request.writeTo(origin.getOutputStream());
             HttpCodec.Message response=HttpCodec.readResponse(input,request.method());
             exchange.upstreamProtocol=response.startLine.split(" ",2)[0];
-            boolean framed="HEAD".equals(request.method())||response.status()==204||response.status()==304
-                    ||response.header("Content-Length")!=null||"chunked".equalsIgnoreCase(response.header("Transfer-Encoding"));
-            boolean close=connectionClose(response);
-            // Reject buffered surplus as well as EOF-delimited, upgraded or HTTP/1.0 responses.
-            reusable=framed&&!response.closeDelimited&&!close&&response.startLine.startsWith("HTTP/1.1 ")&&input.available()==0;
+            reusable=reusable(request,response,input);
             CallCancellation.check();return response;
         }catch(IOException|RuntimeException error){reusable=false;throw error;}finally{lease.release(reusable);}
     }
@@ -980,6 +1108,14 @@ public final class ProxyServer {
     private static ExecutorService executor(String name, int maximum) {
         ThreadFactory factory = runnable -> { Thread thread = new Thread(runnable, name); thread.setDaemon(true); return thread; };
         return new ThreadPoolExecutor(0, maximum, 45, TimeUnit.SECONDS, new SynchronousQueue<>(), factory);
+    }
+
+    /** A full fixed pool with a bounded queue; idle threads end after 45 seconds. */
+    private static ThreadPoolExecutor queued(String name, int threads, int queue) {
+        ThreadFactory factory = runnable -> { Thread thread = new Thread(runnable, name); thread.setDaemon(true); return thread; };
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(threads, threads, 45, TimeUnit.SECONDS, new java.util.concurrent.ArrayBlockingQueue<>(queue), factory);
+        pool.allowCoreThreadTimeOut(true);
+        return pool;
     }
 
     private static void close(java.io.Closeable closeable) {

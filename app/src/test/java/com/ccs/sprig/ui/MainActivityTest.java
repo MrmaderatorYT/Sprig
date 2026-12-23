@@ -5,7 +5,7 @@ import android.graphics.Canvas;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
-import com.google.android.material.bottomnavigation.BottomNavigationView;
+import com.google.android.material.navigation.NavigationBarView;
 import com.ccs.sprig.SprigApp;
 import com.ccs.sprig.core.model.Exchange;
 import java.io.File;
@@ -28,9 +28,9 @@ public class MainActivityTest {
         try(ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup()) {
             MainActivity activity=controller.get();
             View root=activity.getWindow().getDecorView();
-            BottomNavigationView nav=find(root,BottomNavigationView.class);
+            NavigationBarView nav=find(root,NavigationBarView.class);
             assertNotNull("Primary navigation must be present",nav);
-            render(root,"traffic-empty");
+            render(root,"overview-empty");
             for(int i=0;i<nav.getMenu().size();i++) {
                 nav.setSelectedItemId(nav.getMenu().getItem(i).getItemId());
                 Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
@@ -47,6 +47,7 @@ public class MainActivityTest {
             exchange.responseBody="{\"ok\":true}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
             SprigApp.get().getStore().record(exchange);
             Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(400));
+            controller.get().showDestination(102);Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(400));
             View root=controller.get().getWindow().getDecorView();render(root,"traffic-fixture");
             assertTrue("Captured target should appear",containsText(root,"fixture.test"));
         }

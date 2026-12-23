@@ -1,5 +1,7 @@
 # Conservative HTTP/1.1 connection reuse
 
+This page covers tool requests with forced HTTP/1.1. Proxied browser and app traffic has its own per-client reuse, described in [BROWSER.md](BROWSER.md#page-loading-after-03-preview-not-released).
+
 Forced HTTP/1.1 bodyless GET/HEAD exchanges without Cookie, Authorization, Proxy-Authorization or Upgrade headers, and without an explicit Connection: close request, can reuse an origin connection. AUTO, HTTP/2, HTTP/3, WebSocket upgrades, requests with bodies and requests carrying those credentials keep their existing fresh-connection behavior. This narrow policy intentionally leaves general cross-path pooling and multiplexing for later work.
 
 ## Isolation and limits

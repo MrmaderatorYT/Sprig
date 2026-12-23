@@ -104,9 +104,11 @@ public final class ScannerActivity extends AppCompatActivity {
             v.setPadding(bars.left,bars.top,bars.right,Math.max(bars.bottom,keyboard.bottom));return insets;
         });
         LinearLayout header=row();header.setGravity(Gravity.CENTER_VERTICAL);header.setPadding(dp(16),dp(8),dp(16),dp(8));
-        MaterialButton back=outline(getString(R.string.common_close));back.setOnClickListener(v->finish());header.addView(back,new LinearLayout.LayoutParams(-2,dp(48)));
+        // With the rail Scanner is a section like Proxy or Repeater, so it has no close button; the phone keeps one.
+        boolean closable=!SprigNavigation.useRail(this);
+        if(closable){MaterialButton back=outline(getString(R.string.common_close));back.setOnClickListener(v->finish());header.addView(back,new LinearLayout.LayoutParams(-2,dp(48)));}
         TextView title=text(UiText.get(R.string.ui_scanner_c7ee4),25,TEXT);title.setMaxLines(1);title.setEllipsize(android.text.TextUtils.TruncateAt.END);title.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
-        LinearLayout.LayoutParams titleParams=new LinearLayout.LayoutParams(0,-2,1);titleParams.leftMargin=dp(16);header.addView(title,titleParams);
+        LinearLayout.LayoutParams titleParams=new LinearLayout.LayoutParams(0,-2,1);titleParams.leftMargin=dp(closable?16:4);header.addView(title,titleParams);header.addView(SprigViews.helpButton(this,ToolCatalog.SCANNER),new LinearLayout.LayoutParams(dp(48),dp(48)));
         export=outline(getString(R.string.common_export));export.setOnClickListener(v->exportReport());header.addView(export,new LinearLayout.LayoutParams(-2,dp(48)));root.addView(header);
 
         LinearLayout form=column();form.setPadding(dp(20),dp(6),dp(20),0);
@@ -133,7 +135,7 @@ public final class ScannerActivity extends AppCompatActivity {
         RecyclerView results=new RecyclerView(this);results.setLayoutManager(new LinearLayoutManager(this));results.setClipToPadding(false);results.setPadding(dp(20),dp(12),dp(20),dp(20));
         adapter=new FindingsAdapter();results.setAdapter(adapter);root.addView(results,new LinearLayout.LayoutParams(-1,Math.max(dp(160),Math.min(dp(320),getResources().getDisplayMetrics().heightPixels/4))));
         empty=text(UiText.get(R.string.ui_your_scan_results_will_appear_here_nobservations_are_se_2ba15),13,MUTED);empty.setGravity(Gravity.CENTER);empty.setPadding(dp(24),dp(10),dp(24),dp(24));root.addView(empty);
-        ScrollView workspace=new ScrollView(this);workspace.setFillViewport(true);workspace.setBackgroundColor(BG);workspace.addView(root,new ScrollView.LayoutParams(-1,-2));setContentView(workspace);root.requestFocus();
+        ScrollView workspace=new ScrollView(this);workspace.setFillViewport(true);workspace.setBackgroundColor(BG);workspace.addView(root,new ScrollView.LayoutParams(-1,-2));setContentView(workspace);SprigNavigation.attach(this,SprigNavigation.SCANNER);root.requestFocus();
         session.observer=()->{
             if(refreshQueued.compareAndSet(false,true))main.postDelayed(()->{refreshQueued.set(false);if(!isDestroyed())render();},100);
         };

@@ -91,10 +91,21 @@ public final class HttpCodec {
     }
 
     public static Message readRequest(InputStream input, OutputStream interim) throws IOException {
+        return readRequest(input, interim, bytes -> { });
+    }
+
+    /** Admits a request body by its largest possible size before any of it is read. */
+    interface BodyGate { void admit(int bytes) throws IOException; }
+
+    static Message readRequest(InputStream input, OutputStream interim, BodyGate gate) throws IOException {
         Message result = readHead(input);
         if (result == null) return null;
         validateRequestLine(result.startLine);
         validateHost(result);
+        String declared = result.header("Content-Length");
+        if (result.header("Transfer-Encoding") != null) gate.admit(MAX_BODY);
+        // Longer or malformed lengths are rejected by readBody before allocation.
+        else if (declared != null && declared.matches("[0-9]{1,7}")) gate.admit(Math.min(MAX_BODY, Integer.parseInt(declared)));
         String expect = result.header("Expect");
         if (expect != null) {
             if (!expect.equalsIgnoreCase("100-continue")) throw new IOException("Unsupported Expect header");

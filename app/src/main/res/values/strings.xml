@@ -8,7 +8,6 @@
     <string name="common_drop">Drop</string>
     <string name="common_wait">Keep waiting</string>
     <string name="common_export">Export</string>
-    <string name="nav_traffic">Traffic</string>
     <string name="nav_intercept">Intercept</string>
     <string name="nav_repeater">Repeater</string>
     <string name="nav_tools">Tools</string>
@@ -67,7 +66,6 @@
     <string name="capture_start">Start capture</string>
     <string name="sending">Sending…</string>
     <string name="send_request">Send request</string>
-    <string name="compare_identical">The two inputs are identical.</string>
     <string name="fingerprint">SHA-256\n%1$s</string>
     <string name="completed_progress">Completed: %1$d / %2$d</string>
     <string name="replay_stopped">Replay stopped</string>

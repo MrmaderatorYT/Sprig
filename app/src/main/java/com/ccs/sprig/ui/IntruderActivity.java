@@ -93,8 +93,10 @@ public final class IntruderActivity extends AppCompatActivity {
         Handoff handoff=HANDOFF.getAndSet(null);if(handoff!=null){model.draft.url=handoff.url;model.draft.raw=new String(handoff.raw,StandardCharsets.ISO_8859_1);model.draft.protocol=knownProtocol(handoff.protocol);model.sourceError="";}
         page=model.page;LinearLayout root=column();root.setBackgroundColor(BG);root.setFocusableInTouchMode(true);
         ViewCompat.setOnApplyWindowInsetsListener(root,(v,insets)->{Insets bars=insets.getInsets(WindowInsetsCompat.Type.systemBars()|WindowInsetsCompat.Type.ime());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);return insets;});
-        LinearLayout header=row();header.setGravity(Gravity.CENTER_VERTICAL);header.setPadding(dp(12),0,dp(16),0);MaterialButton back=button(getString(R.string.common_close),false);back.setOnClickListener(v->finish());header.addView(back);
-        TextView title=text("Intruder",25,TEXT);title.setMaxLines(1);title.setEllipsize(android.text.TextUtils.TruncateAt.END);title.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(0,-2,1);tp.leftMargin=dp(14);header.addView(title,tp);
+        LinearLayout header=row();header.setGravity(Gravity.CENTER_VERTICAL);header.setPadding(dp(12),0,dp(16),0);
+        // With the rail Intruder is a section like Proxy or Repeater, so it has no close button; the phone keeps one.
+        boolean closable=!SprigNavigation.useRail(this);if(closable){MaterialButton back=button(getString(R.string.common_close),false);back.setOnClickListener(v->finish());header.addView(back);}
+        TextView title=text("Intruder",25,TEXT);title.setMaxLines(1);title.setEllipsize(android.text.TextUtils.TruncateAt.END);title.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(0,-2,1);tp.leftMargin=dp(closable?14:8);header.addView(title,tp);header.addView(SprigViews.helpButton(this,ToolCatalog.INTRUDER),new LinearLayout.LayoutParams(dp(48),dp(48)));
         export=button(getString(R.string.common_export),false);export.setOnClickListener(v->exportResults());header.addView(export);root.addView(header);
         status=text(getString(R.string.scanner_ready),13,PRIMARY);status.setPadding(dp(20),dp(8),dp(20),dp(8));root.addView(status);
         progress=new LinearProgressIndicator(this);progress.setIndicatorColor(PRIMARY);root.addView(progress,new LinearLayout.LayoutParams(-1,dp(4)));
@@ -104,7 +106,7 @@ public final class IntruderActivity extends AppCompatActivity {
         LinearLayout actions=row();actions.setPadding(dp(20),dp(6),dp(20),dp(12));control=button(getString(R.string.intruder_start),true);cancel=button(getString(R.string.common_cancel),false);actions.addView(control,new LinearLayout.LayoutParams(0,dp(52),1));LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-2,dp(52));cp.leftMargin=dp(10);actions.addView(cancel,cp);root.addView(actions);
         control.setOnClickListener(v->control());cancel.setOnClickListener(v->model.cancel());
         tabs.addOnTabSelectedListener(new TabLayout.OnTabSelectedListener(){@Override public void onTabSelected(TabLayout.Tab tab){showPage(tab.getPosition());}@Override public void onTabUnselected(TabLayout.Tab tab){}@Override public void onTabReselected(TabLayout.Tab tab){}});
-        setContentView(root);root.requestFocus();tabs.getTabAt(page).select();showPage(page);refresh();
+        setContentView(root);SprigNavigation.attach(this,SprigNavigation.INTRUDER);root.requestFocus();tabs.getTabAt(page).select();showPage(page);refresh();
     }
     private void loadCaptured(long id){
         Exchange source=null;for(Exchange e:SprigApp.get().getStore().snapshot())if(e.id==id){source=e;break;}

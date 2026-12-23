@@ -10,6 +10,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import com.ccs.sprig.R;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
@@ -95,7 +96,11 @@ final class SprigViews {
         applyInsets(root, 16);
         MaterialButton back = textButton(activity, "\u2039 " + title);
         back.setOnClickListener(v -> activity.finish());
-        root.addView(back, new LinearLayout.LayoutParams(-2, -2));
+        LinearLayout top = row(activity);
+        top.addView(back, new LinearLayout.LayoutParams(0, -2, 1));
+        ToolCatalog.Tool tool = ToolCatalog.forScreen(activity.getClass());
+        if (tool != null) top.addView(helpButton(activity, tool), new LinearLayout.LayoutParams(dp(activity, 48), dp(activity, 48)));
+        root.addView(top, new LinearLayout.LayoutParams(-1, -2));
         android.widget.ScrollView scroll = new android.widget.ScrollView(activity);
         scroll.setFillViewport(true);
         LinearLayout content = column(activity);
@@ -103,7 +108,27 @@ final class SprigViews {
         scroll.addView(content, new android.widget.FrameLayout.LayoutParams(-1, -2));
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         activity.setContentView(root);
+        SprigNavigation.attach(activity, SprigNavigation.TOOLS);
         return content;
+    }
+
+    /** A 48dp "?" button that explains what a tool does, when to use it and whether it contacts the target. */
+    static MaterialButton helpButton(android.app.Activity activity, ToolCatalog.Tool tool) {
+        MaterialButton help = textButton(activity, "");
+        help.setContentDescription(activity.getString(R.string.tools_help_for, activity.getString(tool.title)));
+        help.setIcon(new GlyphDrawable(GlyphDrawable.Kind.HELP, MUTED, dp(activity, 22)));
+        help.setIconTint(ColorStateList.valueOf(MUTED)); help.setIconSize(dp(activity, 22)); help.setIconPadding(0);
+        help.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);
+        help.setPadding(dp(activity, 13), 0, 0, 0);
+        help.setOnClickListener(v -> showHelp(activity, tool));
+        return help;
+    }
+
+    static void showHelp(android.app.Activity activity, ToolCatalog.Tool tool) {
+        String message = activity.getString(tool.what) + "\n\n" + activity.getString(R.string.tools_when_prefix, activity.getString(tool.when))
+                + "\n\n" + activity.getString(tool.kind.label);
+        new com.google.android.material.dialog.MaterialAlertDialogBuilder(activity).setTitle(tool.title).setMessage(message)
+                .setPositiveButton(R.string.common_close, null).show();
     }
 
     static android.widget.Spinner spinner(Context context, String[] items, int selected) {

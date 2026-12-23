@@ -64,7 +64,7 @@ public final class CollaboratorActivity extends AppCompatActivity {
         ViewCompat.setOnApplyWindowInsetsListener(root,(v,insets)->{Insets bars=insets.getInsets(WindowInsetsCompat.Type.systemBars()|WindowInsetsCompat.Type.ime());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);return insets;});
         LinearLayout header=row();header.setGravity(Gravity.CENTER_VERTICAL);header.setPadding(dp(12),0,dp(20),0);
         MaterialButton back=button("‹",false);back.setContentDescription(UiText.get(R.string.ui_back_b52b3));back.setOnClickListener(v->finish());header.addView(back,new LinearLayout.LayoutParams(dp(52),dp(56)));
-        TextView title=text("Collaborator",24,TEXT);header.addView(title);root.addView(header);
+        TextView title=text("Collaborator",24,TEXT);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));header.addView(SprigViews.helpButton(this,ToolCatalog.COLLABORATOR),new LinearLayout.LayoutParams(dp(48),dp(48)));root.addView(header);
         ScrollView scroll=new ScrollView(this);LinearLayout body=column();body.setPadding(dp(20),dp(10),dp(20),dp(30));scroll.addView(body);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         add(body,text(UiText.get(R.string.ui_generate_a_private_callback_address_use_it_in_a_request_8989f),13,MUTED),0);
         MaterialCardView configuration=card();LinearLayout config=inside();
@@ -82,7 +82,7 @@ public final class CollaboratorActivity extends AppCompatActivity {
         session.addView(current);add(body,session,16);
         LinearLayout resultHeader=row();resultHeader.setGravity(Gravity.CENTER_VERTICAL);resultHeader.addView(text(UiText.get(R.string.ui_interactions_0b358),20,TEXT),new LinearLayout.LayoutParams(0,-2,1));MaterialButton export=button(getString(R.string.common_export),false);export.setOnClickListener(v->export());resultHeader.addView(export);add(body,resultHeader,22);
         status=text("",12,MUTED);add(body,status,8);events=column();add(body,events,12);
-        setContentView(root);root.requestFocus();render();
+        setContentView(root);SprigNavigation.attach(this,SprigNavigation.TOOLS);root.requestFocus();render();
     }
     @Override protected void onStart(){super.onStart();resumed=true;model.observer=()->handler.post(()->{if(resumed&&!isDestroyed())render();});handler.post(ticker);render();}
     @Override protected void onStop(){resumed=false;model.apiDraft=apiEditor.getText().toString();model.observer=null;handler.removeCallbacks(ticker);super.onStop();}

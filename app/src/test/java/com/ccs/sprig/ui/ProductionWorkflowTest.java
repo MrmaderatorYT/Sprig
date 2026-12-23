@@ -38,6 +38,18 @@ public class ProductionWorkflowTest {
         return new CertificateAuthority(dir);
     }
 
+    /** A second browser screen could remove the process-wide proxy override under the first one. */
+    @Test public void openingTheBrowserAgainReturnsToTheSameScreen() {
+        try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            BrowserActivity.open(controller.get(), "https://target.test/a");
+            android.content.Intent next = Shadows.shadowOf(controller.get()).getNextStartedActivity();
+            assertEquals(BrowserActivity.class.getName(), next.getComponent().getClassName());
+            assertTrue((next.getFlags() & android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT) != 0);
+            assertEquals("https://target.test/a", next.getStringExtra(BrowserActivity.EXTRA_URL));
+            assertTrue(next.getBooleanExtra(BrowserActivity.EXTRA_LOAD, false));
+        }
+    }
+
     /** The SslError/SslCertificate unwrapping around this decision cannot be built under Robolectric and is device-verified only. */
     @Test public void browserAcceptsOnlyAnUnknownIssuerErrorForOwnLeafOfTheRequestedHost() throws Exception {
         CertificateAuthority own = authority("own"), other = authority("other");
@@ -79,11 +91,18 @@ public class ProductionWorkflowTest {
             app.releaseProxy("vpn");
             try (Socket socket = new Socket()) { socket.connect(new InetSocketAddress("127.0.0.1", port), 2000); }
             app.releaseProxy("browser");
-            try (Socket socket = new Socket()) {
-                socket.connect(new InetSocketAddress("127.0.0.1", port), 2000);
-                fail("listener must be closed after the last owner released it");
-            } catch (java.io.IOException expected) { }
+            assertTrue("listener must be closed after the last owner released it", refusesConnections(port));
         } finally { app.releaseProxy("vpn"); app.releaseProxy("browser"); }
+    }
+
+    /** On Linux a closed listener still takes connections until the thread blocked in accept() returns, so allow it a moment. */
+    private static boolean refusesConnections(int port) throws InterruptedException {
+        for (int attempt = 0; attempt < 200; attempt++) {
+            try (Socket socket = new Socket()) { socket.connect(new InetSocketAddress("127.0.0.1", port), 2000); }
+            catch (java.io.IOException refused) { return true; }
+            Thread.sleep(10);
+        }
+        return false;
     }
 
     @Test public void rulesRoundTripAndDamagedStorageIsNeverHalfApplied() throws Exception {

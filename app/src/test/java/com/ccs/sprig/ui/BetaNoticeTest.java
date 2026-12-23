@@ -8,7 +8,7 @@ import android.widget.TextView;
 import androidx.appcompat.app.AlertDialog;
 import com.ccs.sprig.R;
 import com.ccs.sprig.SprigApp;
-import com.google.android.material.bottomnavigation.BottomNavigationView;
+import com.google.android.material.navigation.NavigationBarView;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
@@ -60,7 +60,7 @@ public class BetaNoticeTest {
         SprigApp.get().getPreferences().edit().putBoolean(BetaNoticeDialog.ACKNOWLEDGED,true).commit();
         try (ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup()) {
             MainActivity activity=controller.get(); assertNull(notice(activity));
-            View root=activity.getWindow().getDecorView();find(root,BottomNavigationView.class).setSelectedItemId(105);idle();
+            View root=activity.getWindow().getDecorView();activity.showDestination(105);idle();
             assertTrue(contains(root,heading));assertTrue(contains(root,identity));
             android.content.pm.PackageInfo info=AppInformation.installed(activity);
             assertTrue(contains(root,info.versionName));

@@ -36,6 +36,8 @@ public final class Http2Connection implements Closeable {
     private static final int PROTOCOL_ERROR=1, INTERNAL_ERROR=2, FLOW_CONTROL_ERROR=3, STREAM_CLOSED=5,
             FRAME_SIZE_ERROR=6, REFUSED_STREAM=7, CANCEL=8, COMPRESSION_ERROR=9, ENHANCE_YOUR_CALM=11;
     private static final int FRAME_LIMIT=16384, MAX_STREAMS=8, MAX_BUFFERED=4*1024*1024;
+    /** Origin responses: a 64 KiB window would allow only 64 KiB per round trip. Bodies stay capped at MAX_BODY. */
+    private static final int CLIENT_WINDOW=1024*1024;
     private static final byte[] EMPTY=new byte[0];
     private final InputStream input;
     private final OutputStream output;
@@ -55,6 +57,27 @@ public final class Http2Connection implements Closeable {
     private ByteArrayOutputStream continuation;
     private int controlFrames;
     private boolean receivedSettings;
+    private int unacknowledged;
+    /** Optional request-body bytes shared by all connections of one server; a stream over it is reset. */
+    private java.util.concurrent.Semaphore sharedBytes;
+
+    /** A reused or new origin connection ended before response headers for this request arrived. */
+    public static final class NoResponseException extends IOException {
+        NoResponseException(IOException cause) {super(cause.getMessage(),cause);}
+    }
+
+    /** One origin connection for consecutive requests, one at a time. Any failure closes it. */
+    public static final class Client implements Closeable {
+        private final Http2Connection connection;
+        private int next=1;
+        public Client(InputStream input,OutputStream output,Closeable transport) {connection=new Http2Connection(input,output,transport,false,null,null);}
+        public synchronized HttpCodec.Message exchange(HttpCodec.Message request,String authority,String scheme) throws IOException {
+            int id=next;next+=2;
+            return connection.request(id,request,authority,scheme);
+        }
+        public synchronized boolean reusable() {return !connection.closed&&!connection.draining&&next<1_000_000;}
+        @Override public void close() {connection.close();}
+    }
 
     private Http2Connection(InputStream input,OutputStream output,Closeable transport,boolean server,Executor executor,Handler handler) {
         this.input=input;this.output=output;this.transport=transport;this.server=server;this.executor=executor;this.handler=handler;
@@ -70,7 +93,10 @@ public final class Http2Connection implements Closeable {
     }
 
     public static void serve(InputStream input,OutputStream output,Closeable transport,Executor executor,Handler handler) throws IOException {
-        Http2Connection connection=new Http2Connection(input,output,transport,true,executor,handler);
+        serve(input,output,transport,executor,handler,null);
+    }
+    public static void serve(InputStream input,OutputStream output,Closeable transport,Executor executor,Handler handler,java.util.concurrent.Semaphore sharedBytes) throws IOException {
+        Http2Connection connection=new Http2Connection(input,output,transport,true,executor,handler);connection.sharedBytes=sharedBytes;
         try {
             byte[] preface=new byte[PREFACE.length];readFully(input,preface,0,preface.length);
             if(!Arrays.equals(preface,PREFACE)) throw connection.error(PROTOCOL_ERROR,"Invalid HTTP/2 connection preface");
@@ -96,20 +122,30 @@ public final class Http2Connection implements Closeable {
     /** One origin request on an ALPN-selected h2 socket, with genuine request/response flow control. */
     public static HttpCodec.Message exchange(InputStream input,OutputStream output,Closeable transport,
                                                HttpCodec.Message request,String authority,String scheme) throws IOException {
-        Http2Connection c=new Http2Connection(input,output,transport,false,null,null);
-        Stream stream=new Stream(1,65535);stream.method=request.method();
-        synchronized(c.state) {c.streams.put(1,stream);c.lastStream=1;}
+        try(Client client=new Client(input,output,transport)) {return client.exchange(request,authority,scheme);}
+    }
+
+    private HttpCodec.Message request(int id,HttpCodec.Message request,String authority,String scheme) throws IOException {
+        Http2Connection c=this;Stream stream;boolean complete=false;
+        synchronized(state) {
+            stream=new Stream(id,peerInitialWindow);stream.receiveWindow=CLIENT_WINDOW;stream.method=request.method();
+            streams.put(id,stream);lastStream=id;
+        }
+        controlFrames=0;
         try {
-            synchronized(c.writeLock) {output.write(PREFACE);output.flush();}
-            c.settings();
+            if(id==1) {
+                synchronized(c.writeLock) {output.write(PREFACE);}
+                c.settings();
+                c.credit(0,CLIENT_WINDOW-65535);
+            }
             List<String[]> headers=requestHeaders(request,authority,scheme);
-            c.writeHeaders(1,headers,request.body.length==0);
+            c.writeHeaders(id,headers,request.body.length==0);
             int offset=0;
             while(!stream.ended) {
                 while(offset<request.body.length) {
                     int count=c.reserve(stream,Math.min(c.peerFrameLimit,request.body.length-offset),false);
                     if(count==0)break;
-                    c.frame(DATA,offset+count==request.body.length?END_STREAM:0,1,request.body,offset,count);
+                    c.frame(DATA,offset+count==request.body.length?END_STREAM:0,id,request.body,offset,count);
                     offset+=count;
                 }
                 Frame frame=c.readFrame();if(frame==null)throw new EOFException("Origin closed HTTP/2 before END_STREAM");
@@ -119,17 +155,21 @@ public final class Http2Connection implements Closeable {
             if(stream.response==null)throw new IOException("HTTP/2 origin omitted final response headers");
             stream.response.body=stream.body.toByteArray();
             checkLength(stream,stream.response,true);
-            if(offset<request.body.length)c.reset(1,CANCEL);
+            if(offset<request.body.length)c.reset(id,CANCEL);
+            synchronized(state) {remove(stream);}
+            complete=true;
             return stream.response;
         } catch(ProtocolError error) {c.goAway(error.code,error.getMessage());throw error;}
-        finally {c.close();}
+        catch(SocketTimeoutException|NoResponseException known) {throw known;}
+        catch(IOException ended) {if(stream.response==null&&stream.failure==null&&!(ended instanceof StreamError))throw new NoResponseException(ended);throw ended;}
+        finally {if(!complete)c.close();}
     }
 
     private void settings() throws IOException {
         ByteArrayOutputStream bytes=new ByteArrayOutputStream();
         setting(bytes,1,Hpack.MAX_TABLE_BYTES); // header table
         if(!server)setting(bytes,2,0); // never accept server push
-        setting(bytes,3,MAX_STREAMS);setting(bytes,4,65535);setting(bytes,5,FRAME_LIMIT);setting(bytes,6,Hpack.MAX_HEADER_BYTES);
+        setting(bytes,3,MAX_STREAMS);setting(bytes,4,server?65535:CLIENT_WINDOW);setting(bytes,5,FRAME_LIMIT);setting(bytes,6,Hpack.MAX_HEADER_BYTES);
         frame(SETTINGS,0,0,bytes.toByteArray());
     }
     private static void setting(ByteArrayOutputStream out,int key,int value) {
@@ -197,7 +237,10 @@ public final class Http2Connection implements Closeable {
                 if(frame.data.length<8)throw error(FRAME_SIZE_ERROR,"Truncated GOAWAY");
                 synchronized(state) {
                     draining=true;
-                    if(!server && ((int32(frame.data,0)&0x7fffffff)<1 || int32(frame.data,4)!=0))
+                    // Below our stream id the origin states it did not process the request, so it is safe to repeat.
+                    if(!server && (int32(frame.data,0)&0x7fffffff)<lastStream)
+                        throw new NoResponseException(new IOException("Origin rejected HTTP/2 connection with GOAWAY"));
+                    if(!server && int32(frame.data,4)!=0)
                         throw error(PROTOCOL_ERROR,"Origin rejected HTTP/2 connection with GOAWAY");
                     state.notifyAll();
                 }break;
@@ -313,7 +356,8 @@ public final class Http2Connection implements Closeable {
         int start=0,end=frame.data.length;
         if((frame.flags&PADDED)!=0) {if(end==0)throw error(PROTOCOL_ERROR,"Missing DATA padding");end-=frame.data[start++]&255;}
         if(end<start)throw error(PROTOCOL_ERROR,"Invalid DATA padding");
-        credit(0,frame.data.length);
+        if(server)credit(0,frame.data.length);
+        else if((unacknowledged+=frame.data.length)>=CLIENT_WINDOW/2) {credit(0,unacknowledged);unacknowledged=0;}
         if(stream==null) {
             if(frame.stream>lastStream)throw error(PROTOCOL_ERROR,"DATA on idle stream");
             reset(frame.stream,STREAM_CLOSED);return;
@@ -326,11 +370,13 @@ public final class Http2Connection implements Closeable {
         if(stream.receiveWindow<0)throw new StreamError(frame.stream,FLOW_CONTROL_ERROR,"Stream receive window exceeded");
         int count=end-start;
         synchronized(state) {
-            if(stream.body.size()+count>HttpCodec.MAX_BODY || (server&&buffered+count>MAX_BUFFERED))
+            if(stream.body.size()+count>HttpCodec.MAX_BODY || (server&&buffered+count>MAX_BUFFERED) || (sharedBytes!=null&&!sharedBytes.tryAcquire(count)))
                 throw new StreamError(frame.stream,ENHANCE_YOUR_CALM,"HTTP/2 body memory budget exceeded");
             stream.body.write(frame.data,start,count);buffered+=count;stream.accounted+=count;
         }
-        credit(frame.stream,frame.data.length);stream.receiveWindow+=frame.data.length;
+        if(server) {credit(frame.stream,frame.data.length);stream.receiveWindow+=frame.data.length;}
+        // Fewer, larger credits for origin responses; none is needed once the stream has ended.
+        else if(stream.receiveWindow<CLIENT_WINDOW/2&&(frame.flags&END_STREAM)==0) {int spent=(int)(CLIENT_WINDOW-stream.receiveWindow);credit(frame.stream,spent);stream.receiveWindow+=spent;}
         if((frame.flags&END_STREAM)!=0)endIncoming(stream);
     }
     private void credit(int id,int count) throws IOException {
@@ -407,16 +453,19 @@ public final class Http2Connection implements Closeable {
     private void frame(int type,int flags,int stream,byte[] payload,int offset,int length) throws IOException {
         synchronized(writeLock) {
             if(closed)throw new IOException("HTTP/2 connection closed");
-            byte[] head=new byte[9];head[0]=(byte)(length>>>16);head[1]=(byte)(length>>>8);head[2]=(byte)length;
-            head[3]=(byte)type;head[4]=(byte)flags;put32(head,5,stream);
-            output.write(head);output.write(payload,offset,length);output.flush();
+            // One write per frame: over TLS a separate 9-byte head would cost its own record and packet.
+            byte[] bytes=new byte[9+length];bytes[0]=(byte)(length>>>16);bytes[1]=(byte)(length>>>8);bytes[2]=(byte)length;
+            bytes[3]=(byte)type;bytes[4]=(byte)flags;put32(bytes,5,stream);
+            System.arraycopy(payload,offset,bytes,9,length);
+            output.write(bytes);output.flush();
         }
     }
     private void reset(int id,int code) throws IOException {
         synchronized(state) {Stream stream=streams.get(id);if(stream!=null) {stream.cancelled=true;if(stream.work!=null)stream.work.cancel(true);if(server)remove(stream);else {stream.ended=true;stream.failure="HTTP/2 stream reset: "+code;}}state.notifyAll();}
         byte[] data=new byte[4];put32(data,0,code);frame(RST,0,id,data);
     }
-    private void remove(Stream stream) {if(streams.remove(stream.id)==stream) {buffered-=stream.accounted;stream.accounted=0;}}
+    private void remove(Stream stream) {if(streams.remove(stream.id)==stream)release(stream);}
+    private void release(Stream stream) {buffered-=stream.accounted;if(sharedBytes!=null)sharedBytes.release(stream.accounted);stream.accounted=0;}
     private void goAway(int code,String reason) {
         try {
             byte[] text=(reason==null?"":reason).getBytes(StandardCharsets.UTF_8);int count=Math.min(256,text.length);
@@ -426,7 +475,7 @@ public final class Http2Connection implements Closeable {
     @Override public void close() {
         synchronized(state) {
             closed=true;
-            for(Stream stream:streams.values()) {stream.cancelled=true;if(stream.work!=null)stream.work.cancel(true);}
+            for(Stream stream:streams.values()) {stream.cancelled=true;if(stream.work!=null)stream.work.cancel(true);release(stream);}
             streams.clear();buffered=0;state.notifyAll();
         }
         closeTransport();

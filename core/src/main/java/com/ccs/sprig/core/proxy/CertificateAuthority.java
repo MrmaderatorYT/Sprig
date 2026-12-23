@@ -180,16 +180,20 @@ public final class CertificateAuthority {
         return context;
     }
 
+    /** Generates the shared leaf key pair ahead of the first inspected host. Worker threads only. */
+    public synchronized void prepare() throws Exception {
+        if (leafKeys != null) return;
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(2048, random);
+        leafKeys = generator.generateKeyPair();
+    }
+
     /** Device-private leaf identity for a local QUIC endpoint; alias "leaf", empty key password. */
     public synchronized KeyStore serverKeyStore(String host) throws Exception {
         host = normalizeHost(host);
         KeyStore cached = keyStores.get(host);
         if (cached != null) return cached;
-        if (leafKeys == null) {
-            KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
-            generator.initialize(2048, random);
-            leafKeys = generator.generateKeyPair();
-        }
+        prepare();
         long now = System.currentTimeMillis();
         X500Name subject = new X500NameBuilder(BCStyle.INSTANCE).addRDN(BCStyle.CN, host).build();
         JcaX509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(root, serial(),
