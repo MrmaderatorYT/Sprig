@@ -111,7 +111,7 @@
     <string name="repeater_preserve_host">Зберігати змінений Host</string>
     <string name="repeater_preserve_host_note">Надсилати заголовок Host як написано. Сервер і перевірку TLS-сертифіката все одно визначає URL цілі.</string>
     <string name="repeater_raw_mode">Raw-режим</string>
-    <string name="repeater_raw_note">Надсилати рівно те, що написано: без виправлення Content-Length і без перевірки заголовків. Потрібен HTTP/1.1 або HTTP/2. Переноси рядків ідуть як CRLF; у HTTP/2 пишіть \\r і \\n всередині заголовка, щоб вставити перенос.</string>
+    <string name="repeater_raw_note">Надсилати рівно те, що написано: без виправлення Content-Length і без перевірки заголовків. Потрібен HTTP/1.1 або HTTP/2. Набрані в захопленому запиті переноси рядків ідуть як CRLF, а його тіло зберігає свої байти; у HTTP/2 пишіть \\r і \\n всередині заголовка, щоб вставити перенос.</string>
     <string name="repeater_raw_protocol">Для raw-режиму виберіть HTTP/1.1 або HTTP/2.</string>
     <string name="repeater_session_cookies">правила сесії замінили cookies: %1$s</string>
     <string name="repeater_raw_sent">надіслано %1$d Б</string>

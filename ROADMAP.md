@@ -1,6 +1,6 @@
 # Sprig — roadmap
 
-Оновлено: 2026-12-22. Реліз: 0.3 Preview (`versionCode=5`); попередні артефакти збережені окремо. Пакет: `com.ccs.sprig`.
+Оновлено: 2026-12-25. Реліз: 0.4 Preview (`versionCode=6`); попередні артефакти збережені окремо. Пакет: `com.ccs.sprig`.
 
 Мета — самостійна Android-платформа для інспекції й авторизованого тестування вебзастосунків із функціональністю, порівнюваною з Burp Suite Professional. Це орієнтир розвитку, а не заява про поточний паритет чи сумісність із закритими API PortSwigger.
 
@@ -256,7 +256,7 @@
 - [ ] Device-перевірка на телефоні й з rotation, Intruder/parallel groups і HTML-звіту цього набору, OAST із реальним Collaborator, deflate з іншими браузерами, journal після process death.
 - [ ] Перевірки server-side prototype pollution, access control і browser-confirmed XSS.
 
-## Навігація й інтерфейс для початківців (після 0.3 Preview)
+## Навігація й інтерфейс для початківців (0.4 Preview)
 
 Структура екранів, межі й відомі обмеження: [docs/UI_NAVIGATION.md](docs/UI_NAVIGATION.md). Ця частина не змінює мережеве ядро.
 

@@ -13,6 +13,7 @@ import androidx.activity.OnBackPressedCallback;
 import androidx.appcompat.app.AppCompatActivity;
 import com.ccs.sprig.R;
 import com.ccs.sprig.SprigApp;
+import com.ccs.sprig.core.codec.RequestText;
 import com.ccs.sprig.core.model.Exchange;
 import com.ccs.sprig.core.session.CookieJar;
 import com.ccs.sprig.core.session.Macro;
@@ -286,7 +287,7 @@ public final class SessionRulesActivity extends AppCompatActivity {
         MaterialCardView card = SprigViews.card(this, SprigViews.SURFACE, 14);
         LinearLayout box = SprigViews.column(this);
         box.setPadding(dp(14), dp(8), dp(14), dp(8));
-        String first = step.request.split("\n", 2)[0];
+        String first = step.request.split("\r?\n", 2)[0];
         box.addView(SprigViews.text(this, getString(R.string.session_step, index + 1), 13, SprigViews.TEXT));
         box.addView(SprigViews.mono(this, first.length() > 120 ? first.substring(0, 120) + "…" : first, 11, SprigViews.MUTED));
         box.addView(SprigViews.mono(this, step.url.length() > 120 ? step.url.substring(0, 120) + "…" : step.url, 11, SprigViews.MUTED));
@@ -319,6 +320,7 @@ public final class SessionRulesActivity extends AppCompatActivity {
         TextInputLayout request = SprigViews.field(this, getString(R.string.miner_request), true, 8, MAX_REQUEST);
         request.getEditText().setText(step.request);
         request.getEditText().setHorizontallyScrolling(true);
+        RequestLineBreaks.follow(request.getEditText());
         form.addView(request, SprigViews.spaced(this, -1, -2, 8));
         new MaterialAlertDialogBuilder(this).setTitle(getString(R.string.session_step, index + 1)).setView(form).setNegativeButton(R.string.common_cancel, null)
                 .setPositiveButton(R.string.common_save, (d, w) -> { step.url = SprigViews.value(url).trim(); step.request = SprigViews.value(request); showEditor(); }).show();
@@ -329,7 +331,7 @@ public final class SessionRulesActivity extends AppCompatActivity {
         if (raw.length > MAX_REQUEST) { Toast.makeText(this, R.string.poc_too_large, Toast.LENGTH_SHORT).show(); return; }
         StepDraft step = new StepDraft();
         step.url = exchange.url;
-        step.request = new String(raw, StandardCharsets.UTF_8).replace("\r\n", "\n");
+        step.request = RequestText.show(raw);
         step.protocol = exchange.protocol != null && exchange.protocol.startsWith("HTTP/2") ? "HTTP/2" : "AUTO";
         editing.steps.add(step);
         showEditor();
@@ -433,7 +435,7 @@ public final class SessionRulesActivity extends AppCompatActivity {
             d.macroName = rule.macro.name;
             for (Macro.Step step : rule.macro.steps) {
                 StepDraft s = new StepDraft();
-                s.url = step.url; s.request = step.request.replace("\r\n", "\n"); s.protocol = step.protocol;
+                s.url = step.url; s.request = step.request; s.protocol = step.protocol;
                 List<String> lines = new ArrayList<>();
                 for (Macro.Extraction e : step.extractions) lines.add(e.variable + " = " + (e.source == Macro.Source.BODY_REGEX ? "body:" : e.source == Macro.Source.HEADER ? "header:" : "cookie:") + e.expression);
                 s.extractions = String.join("\n", lines);

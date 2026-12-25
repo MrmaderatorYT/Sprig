@@ -1,6 +1,6 @@
 # Navigation and beginner layout
 
-Work after 0.3 Preview, on branch `worktree-ui-beginner-ia` from `f714f17`. Not released. This part did not change the network core, `SprigApp` or `CaptureVpnService`; the proxy changes for the built-in browser are described in [BROWSER.md](BROWSER.md#page-loading-after-03-preview-not-released).
+Work after 0.3 Preview, on branch `worktree-ui-beginner-ia` from `f714f17`. Released in 0.4 Preview. This part did not change the network core, `SprigApp` or `CaptureVpnService`; the proxy changes for the built-in browser are described in [BROWSER.md](BROWSER.md#page-loading-after-03-preview-not-released).
 
 The screens follow the information architecture that desktop web-testing proxies use: a dashboard, the target, the proxy, then the attack tools. Sprig keeps its own palette, glyphs and names; no third-party colours, logos or artwork are used.
 

@@ -9,6 +9,7 @@ import android.widget.TextView;
 import androidx.appcompat.app.AppCompatActivity;
 import com.ccs.sprig.R;
 import com.ccs.sprig.SprigApp;
+import com.ccs.sprig.core.codec.RequestText;
 import com.ccs.sprig.core.discovery.ContentDiscovery;
 import com.ccs.sprig.core.discovery.DiscoveryWordlist;
 import com.ccs.sprig.core.session.SessionRule;
@@ -17,7 +18,6 @@ import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.materialswitch.MaterialSwitch;
 import com.google.android.material.textfield.TextInputLayout;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -139,7 +139,7 @@ public final class DiscoveryActivity extends AppCompatActivity {
             for (String line : draftWords.split("\\r?\\n")) { String w = line.trim(); if (!w.isEmpty() && names.size() < ContentDiscovery.MAX_WORDS) names.add(w); }
             List<String> ext = new ArrayList<>();
             for (String e : draftExtensions.split("[\\s,]+")) if (!e.isEmpty()) ext.add(e);
-            byte[] template = draftRaw.trim().isEmpty() ? new byte[0] : ToolSupport.canonical(draftRaw).getBytes(StandardCharsets.ISO_8859_1);
+            byte[] template = draftRaw.trim().isEmpty() ? new byte[0] : RequestText.request(draftRaw);
             config = new ContentDiscovery.Config(draftUrl, template, PROTOCOLS[draftProtocol], names, ext, ToolSupport.number(draftDepth, -1), ToolSupport.number(draftBudget, 0), ToolSupport.number(draftWorkers, 0), ToolSupport.number(draftDelay, -1));
         } catch (IllegalArgumentException invalid) { errorText = invalid.getMessage(); refresh(); return; }
         String message = getResources().getQuantityString(R.plurals.discovery_confirm, config.maxRequests, config.maxRequests, config.base.toString(), config.words.size(), config.extensions.size());
@@ -212,7 +212,7 @@ public final class DiscoveryActivity extends AppCompatActivity {
         box.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
         MaterialButton open = SprigViews.textButton(this, getString(R.string.miner_open_repeater));
         open.setContentDescription(getString(R.string.discovery_open_named, hit.url));
-        open.setOnClickListener(v -> MainActivity.openRepeater(this, hit.url, requestFor(hit.url).getBytes(StandardCharsets.ISO_8859_1), reportProtocol));
+        open.setOnClickListener(v -> MainActivity.openRepeater(this, hit.url, RequestText.encode(requestFor(hit.url)), reportProtocol));
         box.addView(open);
         card.addView(box);
         return card;

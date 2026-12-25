@@ -8,19 +8,19 @@
 
 Подальше відтворення помилки браузера, налаштування CA й виправлення VPN address-family: [BROWSER_NETWORK_2026_11_29.md](BROWSER_NETWORK_2026_11_29.md).
 
-Поточний звіт пакування та перевірок 0.3 Preview (22.12.2026, versionCode 5): [RELEASE_0_3_PREVIEW.md](RELEASE_0_3_PREVIEW.md). Попередній, 0.2 Preview: [RELEASE_0_2_PREVIEW.md](RELEASE_0_2_PREVIEW.md).
+Поточний звіт пакування та перевірок 0.4 Preview (25.12.2026, versionCode 6): [RELEASE_0_4_PREVIEW.md](RELEASE_0_4_PREVIEW.md). Попередні: 0.3 Preview: [RELEASE_0_3_PREVIEW.md](RELEASE_0_3_PREVIEW.md); 0.2 Preview: [RELEASE_0_2_PREVIEW.md](RELEASE_0_2_PREVIEW.md).
 
 Історичні перевірки релізу0.1.2 Preview: [RELEASE_0_1_2_PREVIEW.md](RELEASE_0_1_2_PREVIEW.md). Попередні0.1.1: [RELEASE_0_1_1_PREVIEW.md](RELEASE_0_1_1_PREVIEW.md).
 
-Нова навігація після 0.3 Preview (не випущена): [нижче](#навігація-й-інтерфейс-для-початківців), опис — [UI_NAVIGATION.md](UI_NAVIGATION.md).
+Нова навігація (0.4 Preview): [нижче](#навігація-й-інтерфейс-для-початківців), опис — [UI_NAVIGATION.md](UI_NAVIGATION.md).
 
-Проєкти в Documents/Sprig/projects (не випущено): [нижче](#проєкти-в-документах), опис — [PROJECTS.md](PROJECTS.md).
+Проєкти в Documents/Sprig/projects (0.4 Preview): [нижче](#проєкти-в-документах), опис — [PROJECTS.md](PROJECTS.md).
 
-Оптимізація вбудованого браузера (не випущено): [нижче](#оптимізація-вбудованого-браузера), опис — [BROWSER.md](BROWSER.md).
+Оптимізація вбудованого браузера (0.4 Preview): [нижче](#оптимізація-вбудованого-браузера), опис — [BROWSER.md](BROWSER.md).
 
 ## Оптимізація вбудованого браузера
 
-Та сама робоча гілка, 23.12.2026, не випущена; опис меж — [BROWSER.md](BROWSER.md). Змінено `core` (`ProxyServer`, новий `UpstreamSession`, `Http2Connection`, `HttpCodec`, `CertificateAuthority`) і відкриття браузера в `app`.
+Та сама робоча гілка, 23.12.2026, увійшла в 0.4 Preview; опис меж — [BROWSER.md](BROWSER.md). Змінено `core` (`ProxyServer`, новий `UpstreamSession`, `Http2Connection`, `HttpCodec`, `CertificateAuthority`) і відкриття браузера в `app`.
 
 Замір: Samsung SM-T720 (Android 15, WebView 156), debug APK, локальна сторінка на Mac через `adb reverse`: 40 SVG по 10 КБ. Сервер додає 120 мс до першого запиту кожного нового з'єднання і 40 мс до кожного запиту. Час — `performance.now()` сторінки, коли всі картинки завершилися.
 
@@ -41,9 +41,20 @@
 - Замір у таблиці зроблено до цих двох виправлень і не повторено: планшет був зайнятий іншою роботою. Тестова сторінка відкривала 5–6 з'єднань із 32 дозволених, тож виправлений код на ній не мав спрацювати.
 - Не виміряно на пристрої: HTTPS і HTTP/2 (перевірено лише JVM-тестами), виграш від завчасного ключа сертифіката, реальні сайти, VPN-захоплення з новими межами, release-збірка.
 
+## Байти запиту з редакторів
+
+Робоча гілка від `23516ee`, 24.12.2026, увійшла в 0.4 Preview. Виправлено чотири дефекти, через які інструменти псували тіло запиту; поведінку описано в [TOOLS.md](TOOLS.md#from-editor-text-to-bytes).
+
+- JVM/Robolectric, усі модулі: core 330, oast 3, collaborator-server 6, app 125 тестів, 0 падінь і пропусків; lint 0 errors, 24 warnings; `assembleDebug` успішний.
+- До виправлення нові тести відтворили всі чотири дефекти, а також зміну бінарного тіла в raw-режимі Repeater: кожен окремий LF ставав CRLF.
+- `RequestBytesTest` (11) порівнює байти, які отримав локальний сервер: Repeater в обох режимах, перехоплений запит через справжній проксі, Param Miner, Sequencer, макроси з History і Repeater, повтор із payload. Тіло multipart містить усі 256 значень байта. Там само перевірено PoC, раніше збережене правило й поведінку редактора.
+- `RequestTextTest` (4) перевіряє перетворення тексту на байти, зокрема на 20 000 випадкових послідовностей; `PocTest` має новий тест multipart.
+- Планшет Samsung SM-T720 (Android 15), debug-збірка з окремим applicationId, локальний сервер через `adb reverse`. У Repeater екранною клавіатурою HeliBoard набрано рядки, Enter, Backspace після Enter, `€`, `π` і текст у кінці рядка. Сервер отримав `a CRLF bc€π` із `Content-Length: 10`, потім `ad CRLF bc€π` з `11`.
+- Не перевірено на пристрої: набір саме кирилиці (`€` і `π` ідуть тим самим шляхом), перехоплення, Param Miner, Sequencer, макроси, PoC, інші клавіатури, release-збірка з R8.
+
 ## Навігація й інтерфейс для початківців
 
-Робоча гілка `worktree-ui-beginner-ia` від `f714f17`, 23.12.2026, не випущена; опис змін — [UI_NAVIGATION.md](UI_NAVIGATION.md). JDK17 (Homebrew `openjdk@17`), Gradle Wrapper. Змінено лише модуль `app`; `core`, `oast` і `collaborator-server` не змінювалися, їхні тести в цьому проході не перезапускалися.
+Робоча гілка `worktree-ui-beginner-ia` від `f714f17`, 23.12.2026, увійшла в 0.4 Preview; опис змін — [UI_NAVIGATION.md](UI_NAVIGATION.md). JDK17 (Homebrew `openjdk@17`), Gradle Wrapper. Змінено лише модуль `app`; `core`, `oast` і `collaborator-server` не змінювалися, їхні тести в цьому проході не перезапускалися.
 
 | Перевірка | Результат |
 | --- | --- |
@@ -72,7 +83,7 @@
 
 ## Проєкти в Документах
 
-Та сама робоча гілка, 23.12.2026, не випущена; опис — [PROJECTS.md](PROJECTS.md). Змінено лише модуль `app`: нові `ProjectFile`, `ProjectFolders`, `KeyVault`, перероблений `ProjectsActivity`, метод копіювання журналу в `ProjectJournal`, дозвіл `WRITE_EXTERNAL_STORAGE` лише до API 29. `core`, `oast` і `collaborator-server` не змінювалися й не перезапускалися.
+Та сама робоча гілка, 23.12.2026, увійшла в 0.4 Preview; опис — [PROJECTS.md](PROJECTS.md). Змінено лише модуль `app`: нові `ProjectFile`, `ProjectFolders`, `KeyVault`, перероблений `ProjectsActivity`, метод копіювання журналу в `ProjectJournal`, дозвіл `WRITE_EXTERNAL_STORAGE` лише до API 29. `core`, `oast` і `collaborator-server` не змінювалися й не перезапускалися.
 
 | Перевірка | Результат |
 | --- | --- |

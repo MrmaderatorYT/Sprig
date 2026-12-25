@@ -3,7 +3,7 @@ package com.ccs.sprig.core;
 import com.ccs.sprig.core.model.Exchange;
 import com.ccs.sprig.core.proxy.ProxyServer;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
+import com.ccs.sprig.core.codec.RequestText;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -28,7 +28,7 @@ public final class PayloadRunner {
         for(int i=0;i<payloads.size()&&!cancelled.get();i++) {
             String payload=payloads.get(i);
             try {
-                Exchange e=proxy.replay(url,template.replace("{{payload}}",payload).getBytes(StandardCharsets.ISO_8859_1));
+                Exchange e=proxy.replay(url,RequestText.encode(template.replace("{{payload}}",payload)));
                 listener.result(i,payload,e,"");
             } catch(IOException error) {listener.result(i,payload,null,error.getMessage());}
             if(i<payloads.size()-1&&!cancelled.get()) try { Thread.sleep(delayMillis); }

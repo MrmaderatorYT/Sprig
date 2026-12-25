@@ -111,7 +111,7 @@
     <string name="repeater_preserve_host">Keep edited Host</string>
     <string name="repeater_preserve_host_note">Send the Host header as written. The target URL still selects the server and the TLS certificate check.</string>
     <string name="repeater_raw_mode">Raw mode</string>
-    <string name="repeater_raw_note">Send exactly what is written: no Content-Length repair, no header checks. Needs HTTP/1.1 or HTTP/2. Line breaks are sent as CRLF; in HTTP/2 write \\r and \\n inside a header to inject a line break.</string>
+    <string name="repeater_raw_note">Send exactly what is written: no Content-Length repair, no header checks. Needs HTTP/1.1 or HTTP/2. Line breaks you type into a captured request are sent as CRLF, and its body keeps its own bytes; in HTTP/2 write \\r and \\n inside a header to inject a line break.</string>
     <string name="repeater_raw_protocol">Raw mode needs HTTP/1.1 or HTTP/2 selected.</string>
     <string name="repeater_session_cookies">session rules replaced cookies: %1$s</string>
     <string name="repeater_raw_sent">%1$d B sent</string>

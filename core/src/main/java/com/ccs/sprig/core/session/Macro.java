@@ -1,5 +1,6 @@
 package com.ccs.sprig.core.session;
 
+import com.ccs.sprig.core.codec.RequestText;
 import com.ccs.sprig.core.model.Exchange;
 import com.google.re2j.Matcher;
 import com.google.re2j.Pattern;
@@ -108,7 +109,7 @@ public final class Macro {
         for (int i = 0; i < steps.size(); i++) {
             Step step = steps.get(i);
             if (!rule.inScope(step.uri.getHost())) throw new IOException("Macro step " + (i + 1) + " is outside the rule's hosts");
-            RawEdit edit = RawEdit.parse(substitute(step.request, vars).getBytes(StandardCharsets.ISO_8859_1));
+            RawEdit edit = RawEdit.parse(RequestText.encode(substitute(step.request, vars)));
             edit.syncContentLength();
             if (jar != null) {
                 for (Map.Entry<String, String> cookie : jar.values(step.uri, System.currentTimeMillis()).entrySet()) edit.setCookie(cookie.getKey(), cookie.getValue());
