@@ -65,6 +65,7 @@ public final class ParamMinerActivity extends AppCompatActivity {
         request = SprigViews.field(this, getString(R.string.miner_request), true, 7, MAX_REQUEST);
         request.getEditText().setText(draftRaw);
         request.getEditText().setHorizontallyScrolling(true);
+        RequestLineBreaks.follow(request.getEditText());
         body.addView(request, SprigViews.spaced(this, -1, -2, 8));
         MaterialButton fromRepeater = SprigViews.textButton(this, getString(R.string.miner_from_repeater));
         fromRepeater.setOnClickListener(v -> { loadRepeaterDraft(); url.getEditText().setText(draftUrl); request.getEditText().setText(draftRaw); protocol.setSelection(draftProtocol); });
@@ -117,10 +118,10 @@ public final class ParamMinerActivity extends AppCompatActivity {
     @Override protected void onPause() { capture(); super.onPause(); }
 
     private static void loadRepeaterDraft() {
-        RepeaterWorkspace.Tab tab = RepeaterWorkspace.INSTANCE.current();
-        if (tab == null || tab.raw.length() > MAX_REQUEST) return;
-        draftUrl = tab.url; draftRaw = tab.raw.replace("\r\n", "\n");
-        draftProtocol = "HTTP/1.1".equals(tab.protocol) ? 1 : "HTTP/2".equals(tab.protocol) ? 2 : 0;
+        String[] draft = ToolSupport.repeaterDraft(MAX_REQUEST);
+        if (draft == null) return;
+        draftUrl = draft[0]; draftRaw = draft[1];
+        draftProtocol = "HTTP/1.1".equals(draft[2]) ? 1 : "HTTP/2".equals(draft[2]) ? 2 : 0;
     }
 
     private void capture() {
@@ -142,21 +143,12 @@ public final class ParamMinerActivity extends AppCompatActivity {
             List<String> names = new ArrayList<>();
             if (draftBuiltIn) names.addAll(chosen == ParamMiner.Kind.HEADER ? MinerWordlists.HEADERS : MinerWordlists.PARAMETERS);
             for (String line : draftWords.split("[\\s,]+")) if (!line.isEmpty() && names.size() < ParamMiner.MAX_WORDS) names.add(line);
-            config = new ParamMiner.Config(draftUrl, canonical(draftRaw), PROTOCOLS[draftProtocol], chosen, names, number(draftBudget, 0), chosen == ParamMiner.Kind.HEADER ? 20 : 30, number(draftDelay, -1));
+            config = new ParamMiner.Config(draftUrl, draftRaw, PROTOCOLS[draftProtocol], chosen, names, number(draftBudget, 0), chosen == ParamMiner.Kind.HEADER ? 20 : 30, number(draftDelay, -1));
         } catch (IllegalArgumentException invalid) { errorText = invalid.getMessage(); refresh(); return; }
         new MaterialAlertDialogBuilder(this).setTitle(R.string.miner_start)
                 .setMessage(getString(R.string.miner_confirm, config.budget, target.getHost(), config.words.size()))
                 .setPositiveButton(R.string.miner_start, (dialog, which) -> begin(config))
                 .setNegativeButton(R.string.common_cancel, null).show();
-    }
-
-    /** Head line breaks become CRLF and the head ends with a blank line, as the strict request parser expects. */
-    private static String canonical(String raw) {
-        String text = raw.replace("\r\n", "\n");
-        int split = text.indexOf("\n\n");
-        String head = split < 0 ? text : text.substring(0, split), body = split < 0 ? "" : text.substring(split + 2);
-        while (head.endsWith("\n")) head = head.substring(0, head.length() - 1);
-        return head.replace("\n", "\r\n") + "\r\n\r\n" + body;
     }
 
     private static synchronized void begin(ParamMiner.Config config) {

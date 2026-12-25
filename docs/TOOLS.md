@@ -9,6 +9,18 @@ Every network tool shares the same rules:
 - It uses the normal proxy replay path, so origin TLS always checks the chain and hostname, and the URL alone picks the route and TLS identity.
 - It never contacts any other host. The OAST checks contact only your own Collaborator session.
 
+## From editor text to bytes
+
+After 0.3 Preview, Repeater, edited intercepted requests, payload replay, Param Miner, Sequencer, Content discovery, session macros and the CSRF PoC turn text into bytes in the same way (`RequestText` in `core`):
+
+- **Characters.** A character up to U+00FF is one byte, so captured bytes stay as they were. Any other character, such as typed Cyrillic, is sent as UTF-8. A typed `é` fits one byte and is therefore sent as the byte `E9`, not as UTF-8.
+- **Captured text.** Repeater and Intercept show captured UTF-8 one byte per character (`Кіт` looks like `ÐšÑ–Ñ‚`). Requests picked from History in Session handling and the PoC generator show Cyrillic as readable text. Both forms send the captured bytes.
+- **Line breaks.** The head always gets CRLF. The body is never reformatted, so an unedited multipart or binary body arrives byte for byte.
+- **Editing.** A typed or pasted line break takes the form of the line break before it. Deleting a line break removes both CR and LF.
+- **Content-Length** is recalculated, except in Repeater raw mode, where it is sent as written.
+
+A session rule saved by 0.3 Preview or earlier opens as it was saved. Its Cyrillic is now sent correctly, but the bytes lost when it was saved cannot be restored: line breaks in a multipart body, binary content, and accented Latin letters from a History step. Add such a step again.
+
 ## Earlier in this change set
 
 | Tool | What it does | Limits | Checked by |
@@ -116,6 +128,7 @@ Requests names under one directory of the same origin and reports what exists. C
 
 PoC pages are built on the device. Sprig does not host them; a page leaves the device only when you save it with the system document picker.
 
+- **Multipart fields.** Field and file names are read as UTF-8. The notes under the page say how many parts could not be read, whether the closing boundary is missing, and when fields beyond the first 200 were left out.
 - **CSRF.** URL-encoded, multipart, `text/plain` (a JSON body is padded into one field) or `fetch()` with credentials. Automatic selection uses the method and Content-Type. Every value is escaped for HTML attributes or JavaScript strings. Notes explain SameSite and CORS limits. Bodies ≤ 256 KiB.
 - **Clickjacking.** A semi-transparent frame of the target with a decoy button at the chosen point. Frame size is 200–4,000 × 200–8,000 px. It reports whether the captured response sends `X-Frame-Options` or CSP `frame-ancestors`.
 

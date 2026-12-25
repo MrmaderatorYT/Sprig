@@ -1,8 +1,14 @@
 # Sprig — Android web security workspace
 
-**Sprig 0.3 Preview** (`versionCode=5`), пакет **`com.ccs.sprig`**. Увесь код застосунку, протокольних модулів, Scanner і серверної частини написаний на **Java**. Gradle — Groovy; немає Kotlin compiler plugin, Compose чи NDK-модуля. Інтерфейс — нативний Material Design 3.
+**Sprig 0.4 Preview** (`versionCode=6`), пакет **`com.ccs.sprig`**. Увесь код застосунку, протокольних модулів, Scanner і серверної частини написаний на **Java**. Gradle — Groovy; немає Kotlin compiler plugin, Compose чи NDK-модуля. Інтерфейс — нативний Material Design 3.
 
 Це самостійний інструмент для інспекції й тестування, а не ліцензійна копія продукту PortSwigger. HTTP/2, HTTP/3, WebSocket, Intruder, Scanner і Collaborator реалізовані; повна функціональна паритетність із Burp Suite Professional ще не заявляється.
+
+## Оновлення 0.4 Preview
+
+Нова [навігація для початківців](docs/UI_NAVIGATION.md), [проєкти-папки в Documents](docs/PROJECTS.md), захищені паролем, і завантаження цілих сторінок у [браузері інспекції](docs/BROWSER.md). Виправлено [байти запиту з редакторів](docs/TOOLS.md): кирилиця більше не стає `?`, multipart зберігає CRLF, raw-режим Repeater не змінює тіло, CSRF PoC читає поля multipart.
+
+[Реліз 0.4](https://github.com/MrmaderatorYT/Sprig/releases/tag/v0.4-preview) · [Підписаний APK](https://github.com/MrmaderatorYT/Sprig/releases/download/v0.4-preview/Sprig-0.4-Preview-signed.apk) · [Підписаний AAB для Google Play](https://github.com/MrmaderatorYT/Sprig/releases/download/v0.4-preview/Sprig-0.4-Preview-signed.aab) · [Вихідні коди](https://github.com/MrmaderatorYT/Sprig/releases/download/v0.4-preview/Sprig-0.4-Preview-source.zip) · [Перевірки релізу](docs/RELEASE_0_4_PREVIEW.md).
 
 ## Оновлення 0.3 Preview
 
@@ -58,7 +64,7 @@ HTTP/2 використовує Netty для HPACK; HTTP/3 — Java Kwik/Agent15
 - Debug APK: `app/build/outputs/apk/debug/app-debug.apk`.
 - R8 release APK: `app/build/outputs/apk/release/app-release-unsigned.apk`; для розповсюдження потрібен ваш ключ підпису.
 - Java-сервер: `collaborator-server/build/distributions/collaborator-server-0.3.0.zip`.
-- Старі локальні preview-артефакти підписані debug-ключем. GitHub Releases **0.2 Preview** і **0.3 Preview** містять APK та AAB, підписаний власним release-ключем розробника. Ключ і пароль не включені у вихідні коди.
+- Старі локальні preview-артефакти підписані debug-ключем. GitHub Releases **0.2 Preview**, **0.3 Preview** і **0.4 Preview** містять APK та AAB, підписаний власним release-ключем розробника. Ключ і пароль не включені у вихідні коди.
 
 ## Перший запуск і протоколи
 

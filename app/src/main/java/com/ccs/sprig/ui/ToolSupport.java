@@ -22,20 +22,16 @@ final class ToolSupport {
     static final int PICK_LIMIT = 200;
     private ToolSupport() { }
 
-    /** {url, raw (LF line endings), protocol} of the selected Repeater tab, or null. */
+    /** {url, raw as the Repeater holds it, protocol} of the selected Repeater tab, or null. */
     static String[] repeaterDraft(int maxRaw) {
         RepeaterWorkspace.Tab tab = RepeaterWorkspace.INSTANCE.current();
         if (tab == null || tab.raw.length() > maxRaw) return null;
-        return new String[]{tab.url, tab.raw.replace("\r\n", "\n"), tab.protocol};
+        return new String[]{tab.url, tab.raw, tab.protocol};
     }
 
     /** Head line breaks become CRLF and the head ends with a blank line, as the strict request parser expects. */
     static String canonical(String raw) {
-        String text = raw.replace("\r\n", "\n");
-        int split = text.indexOf("\n\n");
-        String head = split < 0 ? text : text.substring(0, split), body = split < 0 ? "" : text.substring(split + 2);
-        while (head.endsWith("\n")) head = head.substring(0, head.length() - 1);
-        return head.replace("\n", "\r\n") + "\r\n\r\n" + body;
+        return com.ccs.sprig.core.codec.RequestText.canonical(raw);
     }
 
     /** Lets the user pick one of the newest captured exchanges (bounded, in-memory history only). */

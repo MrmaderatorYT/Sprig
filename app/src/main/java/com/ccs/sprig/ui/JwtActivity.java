@@ -252,7 +252,7 @@ public final class JwtActivity extends AppCompatActivity {
         if (draftOutput.isEmpty()) { say(getString(R.string.jwt_nothing_built), true); return; }
         if (sourceToken.isEmpty() || !sourceRaw.contains(sourceToken)) { copy(draftOutput); say(getString(R.string.jwt_no_source), true); return; }
         try {
-            MainActivity.openRepeater(this, sourceUrl, sourceRaw.replace(sourceToken, draftOutput).getBytes(StandardCharsets.ISO_8859_1), sourceProtocol);
+            MainActivity.openRepeater(this, sourceUrl, com.ccs.sprig.core.codec.RequestText.encode(sourceRaw.replace(sourceToken, draftOutput)), sourceProtocol);
         } catch (IllegalArgumentException tooLarge) { say(tooLarge.getMessage(), true); }
     }
 

@@ -12,13 +12,13 @@ import android.widget.TextView;
 import androidx.appcompat.app.AppCompatActivity;
 import com.ccs.sprig.R;
 import com.ccs.sprig.SprigApp;
+import com.ccs.sprig.core.codec.RequestText;
 import com.ccs.sprig.core.sequencer.SequencerAnalysis;
 import com.ccs.sprig.core.sequencer.TokenCapture;
 import com.ccs.sprig.core.session.SessionRule;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.textfield.TextInputLayout;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
 
@@ -54,6 +54,7 @@ public final class SequencerActivity extends AppCompatActivity {
         request = SprigViews.field(this, getString(R.string.miner_request), true, 6, MAX_REQUEST);
         request.getEditText().setText(draftRaw);
         request.getEditText().setHorizontallyScrolling(true);
+        RequestLineBreaks.follow(request.getEditText());
         body.addView(request, SprigViews.spaced(this, -1, -2, 8));
         MaterialButton fromRepeater = SprigViews.textButton(this, getString(R.string.miner_from_repeater));
         fromRepeater.setOnClickListener(v -> { loadRepeater(); url.getEditText().setText(draftUrl); request.getEditText().setText(draftRaw); protocol.setSelection(draftProtocol); });
@@ -124,7 +125,7 @@ public final class SequencerActivity extends AppCompatActivity {
         capture();
         final TokenCapture.Config config;
         try {
-            config = new TokenCapture.Config(draftUrl, ToolSupport.canonical(draftRaw).getBytes(StandardCharsets.ISO_8859_1), PROTOCOLS[draftProtocol],
+            config = new TokenCapture.Config(draftUrl, RequestText.request(draftRaw), PROTOCOLS[draftProtocol],
                     TokenCapture.Source.values()[draftSource], draftSpec, ToolSupport.number(draftCount, 0), ToolSupport.number(draftWorkers, 0), ToolSupport.number(draftDelay, -1));
         } catch (IllegalArgumentException invalid) { errorText = invalid.getMessage(); refresh(); return; }
         String host = android.net.Uri.parse(config.url).getHost();

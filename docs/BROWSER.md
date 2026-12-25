@@ -22,7 +22,7 @@ On stock, non-rooted Android 7+ an app trusts a user-installed CA only if its ow
 
 Known limits: one tab; responses are buffered whole (up to 4 MiB) before the page receives them, so there is no streaming and larger bodies fail; no downloads/uploads; no client certificates; HTTP/3 is not offered to the WebView (it speaks HTTP/1.1 or HTTP/2 to the proxy path it is given); WebSocket capture follows the existing HTTP/1 Upgrade path; the WebView's user agent and TLS fingerprint differ from Chrome's. Behaviour depends on the installed WebView version.
 
-## Page loading (after 0.3 Preview, not released)
+## Page loading (0.4 Preview)
 
 A page asks for dozens of resources at once. The proxy makes them wait instead of refusing them:
 

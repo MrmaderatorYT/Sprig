@@ -708,7 +708,7 @@ public final class MainActivity extends AppCompatActivity {
             ScrollView preview = new ScrollView(this); preview.addView(code(new String(pending.rawRequest, 0, Math.min(32768, pending.rawRequest.length), StandardCharsets.ISO_8859_1) + UiText.get(R.string.ui_n_read_only_preview_a66b6))); addMargin(body, preview, 12); preview.setLayoutParams(spaced(-1, dp(280), 12));
             new MaterialAlertDialogBuilder(this).setTitle(UiText.get(R.string.ui_review_request_1077a) + pending.id).setView(body).setPositiveButton(UiText.get(R.string.ui_forward_original_6d0ff), (dialog, which) -> app().getInterceptor().forward(pending.id, pending.rawRequest)).setNegativeButton(UiText.get(R.string.ui_drop_0a088), (dialog, which) -> app().getInterceptor().drop(pending.id)).setNeutralButton(UiText.get(R.string.ui_keep_waiting_9be1a), null).show(); return;
         }
-        EditText editor = rawEditor(new String(pending.rawRequest, StandardCharsets.ISO_8859_1), 15); addMargin(body, editor, 12);
+        EditText editor = rawEditor(new String(pending.rawRequest, StandardCharsets.ISO_8859_1), 15); RequestLineBreaks.follow(editor); addMargin(body, editor, 12);
         new MaterialAlertDialogBuilder(this).setTitle(UiText.get(R.string.ui_review_request_1077a) + pending.id).setView(body)
                 .setPositiveButton(UiText.get(R.string.ui_forward_ba4e7), (dialog, which) -> { app().getInterceptor().forward(pending.id, canonicalRaw(editor.getText().toString())); refreshIntercept(); })
                 .setNegativeButton(UiText.get(R.string.ui_drop_0a088), (dialog, which) -> { app().getInterceptor().drop(pending.id); refreshIntercept(); })
@@ -730,7 +730,7 @@ public final class MainActivity extends AppCompatActivity {
         addMargin(request, repeaterToggle(getString(R.string.repeater_raw_mode), getString(R.string.repeater_raw_note), repeaterRawMode, value -> repeaterRawMode = value), 8);
         LinearLayout requestLabel = row(); requestLabel.setGravity(Gravity.CENTER_VERTICAL); requestLabel.addView(label(UiText.get(R.string.ui_raw_request_d4e1c), MUTED), new LinearLayout.LayoutParams(0, -2, 1));
         MaterialButton template = textButton(UiText.get(R.string.ui_from_url_82fa7)); template.setOnClickListener(v -> templateFromUrl()); requestLabel.addView(template); addMargin(request, requestLabel, 10);
-        TextInputLayout raw = field(UiText.get(R.string.ui_http_1_1_request_36ff1), true, 12); raw.setHintEnabled(false); requestEditor = (TextInputEditText)raw.getEditText(); requestEditor.setText(repeaterRaw); requestEditor.setHorizontallyScrolling(true); requestEditor.setContentDescription(UiText.get(R.string.ui_raw_request_d4e1c)); request.addView(raw);
+        TextInputLayout raw = field(UiText.get(R.string.ui_http_1_1_request_36ff1), true, 12); raw.setHintEnabled(false); requestEditor = (TextInputEditText)raw.getEditText(); requestEditor.setText(repeaterRaw); RequestLineBreaks.follow(requestEditor); requestEditor.setHorizontallyScrolling(true); requestEditor.setContentDescription(UiText.get(R.string.ui_raw_request_d4e1c)); request.addView(raw);
         TextView note = text(UiText.get(R.string.ui_the_target_url_selects_the_server_and_tls_host_edit_mes_eeef3), 11, MUTED); note.setLineSpacing(dp(2), 1); addMargin(request, note, 9);
         replayButton = button(replayBusy ? getString(R.string.sending) : getString(R.string.send_request), GlyphDrawable.Kind.SEND, true); replayButton.setEnabled(!replayBusy); replayButton.setOnClickListener(v -> sendReplay()); addMargin(request, replayButton, 16);
         MaterialButton group = button(getString(R.string.repeater_group_send), GlyphDrawable.Kind.SEND, false);
@@ -974,8 +974,8 @@ public final class MainActivity extends AppCompatActivity {
         catch (java.net.URISyntaxException invalid) { return null; }
     }
 
-    /** Raw mode: the text is sent as written; only editor line breaks become CRLF, in the head and the body alike. */
-    static byte[] exactRaw(String raw) { return raw.replace("\r\n", "\n").replace("\n", "\r\n").getBytes(StandardCharsets.ISO_8859_1); }
+    /** Raw mode: nothing is added or repaired; see {@link com.ccs.sprig.core.codec.RequestText#exact}. */
+    static byte[] exactRaw(String raw) { return com.ccs.sprig.core.codec.RequestText.exact(raw); }
 
     private boolean submitWork(Runnable task){return UiWorkQueue.submit(work,task,()->toast(getString(R.string.workspace_busy)));}
 
@@ -1419,7 +1419,7 @@ public final class MainActivity extends AppCompatActivity {
     private static String message(Throwable error) { return error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage(); }
     private static String trim(String value, int limit) { if (value == null) return ""; return value.length() <= limit ? value : value.substring(0, limit) + UiText.get(R.string.ui_n_preview_truncated_c57fc); }
     private static String bytes(long value) { if (value < 1024) return value + " B"; if (value < 1024 * 1024) return String.format(Locale.US, "%.1f KB", value / 1024.0); if (value < 1024L * 1024 * 1024) return String.format(Locale.US, "%.1f MB", value / (1024.0 * 1024)); return String.format(Locale.US, "%.1f GB", value / (1024.0 * 1024 * 1024)); }
-    private static byte[] canonicalRaw(String raw) { int split = raw.indexOf("\r\n\r\n"), separator = 4; if (split < 0) { split = raw.indexOf("\n\n"); separator = 2; } String headers = split < 0 ? raw : raw.substring(0, split), body = split < 0 ? "" : raw.substring(split + separator); return (headers.replace("\r\n", "\n").replace("\n", "\r\n") + "\r\n\r\n" + body).getBytes(StandardCharsets.ISO_8859_1); }
+    private static byte[] canonicalRaw(String raw) { return com.ccs.sprig.core.codec.RequestText.request(raw); }
     private static String rawRequest(Exchange e) { String headers = safe(e.requestHeaders).trim(); if (!headers.startsWith(safe(e.method) + " ")) { Uri uri = Uri.parse(safe(e.url)); String path = uri.getEncodedPath(); if (path == null || path.isEmpty()) path = "/"; if (uri.getEncodedQuery() != null) path += "?" + uri.getEncodedQuery(); headers = safe(e.method) + " " + path + " HTTP/1.1\r\n" + headers; } return headers + "\r\n\r\n" + bodyText(e.requestBody); }
     private static String rawResponse(Exchange e) { String headers = safe(e.responseHeaders).trim(); if (!headers.startsWith("HTTP/")) headers = (e.status == 0 ? "" : "HTTP/1.1 " + e.status + "\r\n") + headers; return headers + "\r\n\r\n" + bodyText(e.responseBody); }
     private static String bodyText(byte[] body) { if (body == null || body.length == 0) return ""; return new String(body, StandardCharsets.ISO_8859_1); }

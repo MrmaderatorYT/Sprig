@@ -5,6 +5,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Generates a cross-site request forgery proof-of-concept page for one captured request. Every value
@@ -13,6 +15,9 @@ import java.util.Locale;
  */
 public final class CsrfPoc {
     public static final int MAX_BODY = 256 * 1024;
+    private static final int MAX_FIELDS = 200;
+    private static final Pattern BLANK_LINE = Pattern.compile("\r?\n\r?\n"), NAME = Pattern.compile("(?i)[;\\s]name=(?:\"([^\"]*)\"|([^;\\s]+))"),
+            FILE_NAME = Pattern.compile("(?i)[;\\s]filename=(?:\"([^\"]*)\"|([^;\\s]+))"), PART_TYPE = Pattern.compile("(?i)content-type:\\s*([^\\r\\n]+)");
     public enum Technique { AUTO, URLENCODED_FORM, MULTIPART_FORM, TEXT_PLAIN_FORM, FETCH }
 
     public static final class Result {
@@ -98,21 +103,18 @@ public final class CsrfPoc {
         List<String[]> fields = new ArrayList<>();
         boolean files = false;
         if (boundary != null) {
-            String text = new String(body, StandardCharsets.ISO_8859_1);
-            for (String part : text.split("--" + java.util.regex.Pattern.quote(boundary))) {
-                int split = part.indexOf("\r\n\r\n");
-                if (split < 0) continue;
-                String head = part.substring(0, split), value = part.substring(split + 4);
-                if (value.endsWith("\r\n")) value = value.substring(0, value.length() - 2);
-                java.util.regex.Matcher n = java.util.regex.Pattern.compile("(?i)name=\"([^\"]*)\"").matcher(head);
-                java.util.regex.Matcher f = java.util.regex.Pattern.compile("(?i)filename=\"([^\"]*)\"").matcher(head);
-                java.util.regex.Matcher t = java.util.regex.Pattern.compile("(?i)content-type:\\s*([^\\r\\n]+)").matcher(head);
-                if (!n.find()) continue;
-                boolean file = f.find();
-                files |= file;
-                fields.add(new String[]{n.group(1), new String(value.getBytes(StandardCharsets.ISO_8859_1), StandardCharsets.UTF_8), file ? f.group(1) : null, t.find() ? t.group(1).trim() : "application/octet-stream"});
-                if (fields.size() >= 200) break;
+            String text = new String(body, StandardCharsets.ISO_8859_1), mark = "--" + boundary;
+            int unread = 0, at = delimiter(text, mark, 0);
+            while (at >= 0 && !text.startsWith("--", at + mark.length())) {
+                if (fields.size() >= MAX_FIELDS) { notes.add("The form keeps the first " + MAX_FIELDS + " fields; the rest of the multipart body was left out."); break; }
+                int from = at + mark.length(), next = delimiter(text, mark, from);
+                String[] field = field(text.substring(from, next < 0 ? text.length() : next));
+                if (field == null) unread++; else { fields.add(field); files |= field[2] != null; }
+                if (next < 0) notes.add("The multipart body has no closing boundary; its last field may be incomplete.");
+                at = next;
             }
+            if (unread > 0) notes.add("Parts of the multipart body that could not be read and are missing from the form: " + unread + ".");
+            else if (fields.isEmpty()) notes.add("No parts were found in the multipart body; the form has no fields.");
         } else notes.add("No multipart boundary was found; the form has no fields.");
         if (files) {
             page.append("<script>\n");
@@ -130,6 +132,29 @@ public final class CsrfPoc {
             submit(page, auto);
         }
     }
+
+    /** Start of the next delimiter line; the same text inside a value does not count. */
+    private static int delimiter(String text, String mark, int from) {
+        for (int i = text.indexOf(mark, from); i >= 0; i = text.indexOf(mark, i + 1)) {
+            int end = i + mark.length();
+            if ((i == 0 || text.charAt(i - 1) == '\n') && (end == text.length() || " \t\r\n".indexOf(text.charAt(end)) >= 0 || text.startsWith("--", end))) return i;
+        }
+        return -1;
+    }
+
+    /** {name, value, file name or null, media type}, or null when the part has no name or no empty line after its headers. */
+    private static String[] field(String part) {
+        Matcher blank = BLANK_LINE.matcher(part);
+        if (!blank.find()) return null;
+        String head = part.substring(0, blank.start()), value = part.substring(blank.end());
+        if (value.endsWith("\n")) value = value.substring(0, value.length() - (value.endsWith("\r\n") ? 2 : 1));
+        String name = parameter(NAME, head), file = parameter(FILE_NAME, head);
+        if (name == null) return null;
+        Matcher type = PART_TYPE.matcher(head);
+        return new String[]{name, utf8(value), file, type.find() ? type.group(1).trim() : "application/octet-stream"};
+    }
+    private static String parameter(Pattern pattern, String head) { Matcher m = pattern.matcher(head); return !m.find() ? null : utf8(m.group(1) != null ? m.group(1) : m.group(2)); }
+    private static String utf8(String latin1) { return new String(latin1.getBytes(StandardCharsets.ISO_8859_1), StandardCharsets.UTF_8); }
 
     private static void fetch(StringBuilder page, String url, String method, String type, byte[] body, List<String> notes) {
         page.append("<script>\nfunction poc() {\n  fetch(").append(js(url)).append(", {method: ").append(js(method)).append(", credentials: 'include'");

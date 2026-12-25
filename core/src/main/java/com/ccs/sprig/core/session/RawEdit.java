@@ -1,5 +1,6 @@
 package com.ccs.sprig.core.session;
 
+import com.ccs.sprig.core.codec.RequestText;
 import com.ccs.sprig.core.raw.RawRequests;
 import java.io.IOException;
 import java.net.URLDecoder;
@@ -107,7 +108,7 @@ public final class RawEdit {
         StringBuilder head = new StringBuilder(requestLine).append("\r\n");
         for (String[] h : headers) head.append(h[0]).append(": ").append(h[1]).append("\r\n");
         head.append("\r\n");
-        byte[] prefix = head.toString().getBytes(StandardCharsets.ISO_8859_1);
+        byte[] prefix = RequestText.encode(head.toString());
         byte[] out = java.util.Arrays.copyOf(prefix, prefix.length + body.length);
         System.arraycopy(body, 0, out, prefix.length, body.length);
         return out;

@@ -14,6 +14,7 @@ import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 import com.ccs.sprig.R;
 import com.ccs.sprig.SprigApp;
+import com.ccs.sprig.core.codec.RequestText;
 import com.ccs.sprig.core.model.Exchange;
 import com.ccs.sprig.core.poc.Clickbandit;
 import com.ccs.sprig.core.poc.CsrfPoc;
@@ -54,6 +55,7 @@ public final class PocActivity extends AppCompatActivity {
         request = SprigViews.field(this, getString(R.string.miner_request), true, 6, MAX_REQUEST);
         request.getEditText().setText(draftRaw);
         request.getEditText().setHorizontallyScrolling(true);
+        RequestLineBreaks.follow(request.getEditText());
         body.addView(request, SprigViews.spaced(this, -1, -2, 8));
         LinearLayout sources = SprigViews.row(this);
         MaterialButton fromRepeater = SprigViews.textButton(this, getString(R.string.miner_from_repeater));
@@ -135,7 +137,7 @@ public final class PocActivity extends AppCompatActivity {
         byte[] raw = exchange.rawRequest();
         if (raw.length > MAX_REQUEST) { notes.setText(R.string.poc_too_large); return; }
         url.getEditText().setText(exchange.url);
-        request.getEditText().setText(new String(raw, StandardCharsets.UTF_8).replace("\r\n", "\n"));
+        request.getEditText().setText(RequestText.show(raw));
         String protection = Clickbandit.frameProtection(exchange.responseHeaders);
         framing.setText(protection == null ? getString(R.string.poc_no_frame_protection) : getString(R.string.poc_frame_protection, protection));
     }
@@ -152,7 +154,7 @@ public final class PocActivity extends AppCompatActivity {
             String raw = ToolSupport.canonical(draftRaw);
             int split = raw.indexOf("\r\n\r\n");
             String head = raw.substring(0, split), method = head.split(" ", 2)[0];
-            byte[] bodyBytes = raw.substring(split + 4).getBytes(StandardCharsets.UTF_8);
+            byte[] bodyBytes = RequestText.encode(raw.substring(split + 4));
             CsrfPoc.Result result = CsrfPoc.generate(draftUrl, method, head, bodyBytes, CsrfPoc.Technique.values()[draftTechnique], draftAuto);
             show(result.html, "csrf-poc.html", result.notes);
         } catch (RuntimeException invalid) { show("", "poc.html", ToolSupport.message(invalid)); }

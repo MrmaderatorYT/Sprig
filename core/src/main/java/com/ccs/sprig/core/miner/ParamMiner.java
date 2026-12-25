@@ -1,5 +1,6 @@
 package com.ccs.sprig.core.miner;
 
+import com.ccs.sprig.core.codec.RequestText;
 import com.ccs.sprig.core.model.Exchange;
 import java.io.IOException;
 import java.io.InterruptedIOException;
@@ -186,11 +187,9 @@ public final class ParamMiner {
 
     /** Adds the candidates and a cache buster to the base request text. Package-visible for tests. */
     static byte[] build(String raw, Kind kind, List<String> names, List<String> values, String buster) {
-        String text = raw.replace("\r\n", "\n");
-        int split = text.indexOf("\n\n");
-        String head = split < 0 ? text : text.substring(0, split), body = split < 0 ? "" : text.substring(split + 2);
-        while (head.endsWith("\n")) head = head.substring(0, head.length() - 1);
-        List<String> lines = new ArrayList<>(Arrays.asList(head.split("\n")));
+        String text = RequestText.canonical(raw);
+        int split = text.indexOf("\r\n\r\n");
+        List<String> lines = new ArrayList<>(Arrays.asList(text.substring(0, split).split("\r\n")));
         String[] start = lines.get(0).split(" ", 3);
         if (start.length != 3) throw new IllegalArgumentException("Base request needs a request line");
         StringBuilder target = new StringBuilder(start[1]);
@@ -208,7 +207,7 @@ public final class ParamMiner {
             for (int i = 1; i < lines.size(); i++) if (lines.get(i).regionMatches(true, 0, "cookie:", 0, 7)) { lines.set(i, lines.get(i) + "; " + cookies); merged = true; break; }
             if (!merged) lines.add("Cookie: " + cookies);
         }
-        return (String.join("\r\n", lines) + "\r\n\r\n" + body).getBytes(StandardCharsets.ISO_8859_1);
+        return RequestText.encode(String.join("\r\n", lines) + text.substring(split));
     }
 
     private static boolean usable(Kind kind, String name) {
