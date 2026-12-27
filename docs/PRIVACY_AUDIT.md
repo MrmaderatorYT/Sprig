@@ -86,7 +86,7 @@ DEX check: `java tools/ReleasePrivacyAudit.java app-release-unsigned.apk … --c
 - the only device-ID references are `KeyEvent` and `MotionEvent` input-event IDs;
 - there are no persistent-ID candidate APIs, no `Settings.Secure` APIs, no identifier markers, no tracking-SDK classes and no native libraries.
 
-The policy texts were updated to match: `docs/privacy/privacy.html` (EN/UK, now "Sprig 0.3 Preview", effective 22 December 2026). That file is the source copy. The live page at `mrmaderatoryt.github.io/Sprig/privacy.html` is served from the `play-demo` branch and changes only when that branch is updated. The Play Console Data safety form was not changed. The facts for it are in [PLAY_DATA_SAFETY_RESPONSE.md](PLAY_DATA_SAFETY_RESPONSE.md#03-preview-browser-and-tools).
+The policy texts were updated to match: `docs/privacy/privacy.html` (EN/UK, now "Sprig 0.3 Preview", effective 22 December 2026). That file is the source copy. The live page at `mrmaderatoryt.github.io/Sprig/privacy.html` is served from the `play-demo` branch and changes only when that branch is updated. On 27 December 2026 the text was revised for 0.4 Preview (projects in Documents) and published there. The Play Console Data safety form was not changed. The facts for it are in [PLAY_DATA_SAFETY_RESPONSE.md](PLAY_DATA_SAFETY_RESPONSE.md#03-preview-browser-and-tools).
 
 Not done in this addendum:
 

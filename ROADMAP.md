@@ -245,7 +245,8 @@
 - [ ] Захист приватного ключа CA через Android Keystore з міграцією.
 - [ ] Оновлення privacy-документів і Play Data Safety щодо локальних cookies/даних сайтів браузера.
   - [x] Документи в репозиторії: addendum у [PRIVACY_AUDIT](docs/PRIVACY_AUDIT.md), політика EN/UK `docs/privacy/privacy.html` (0.3 Preview), факти для форми в [PLAY_DATA_SAFETY_RESPONSE](docs/PLAY_DATA_SAFETY_RESPONSE.md). Лише аналіз коду, без захоплення пакетів на пристрої.
-  - [ ] Публікація сторінки політики (гілка `play-demo`) і перегляд відповідей Data safety у Play Console — дія власника.
+  - [x] Сторінку політики для 0.4 Preview опубліковано 27.12.2026 (гілка `play-demo`).
+  - [ ] Перегляд відповідей Data safety у Play Console — дія власника.
 
 ## Інструменти тестування (0.3 Preview)
 

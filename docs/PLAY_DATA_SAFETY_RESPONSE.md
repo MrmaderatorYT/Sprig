@@ -52,6 +52,6 @@ Added 22 December 2026 for 0.3 Preview (versionCode 5). These are facts to check
   - They send payloads that contain the user's own Collaborator callback addresses to the scanned targets.
   - There is no developer-operated or default callback server.
 - **Backup.** Android backup and device transfer are disabled for all app data.
-- **Policy.** The source policy text, `docs/privacy/privacy.html` (EN/UK), describes all of the above. The public URL changes only after the `play-demo` branch is updated.
+- **Policy.** The source policy text, `docs/privacy/privacy.html` (EN/UK), describes all of the above. The public URL has served this text since 27 December 2026 (0.4 Preview); later changes need an update of the `play-demo` branch.
 
-Still for the developer in Play Console: review the Data safety answers against these facts. If the browser changes what the app declares, update the store listing. Publish the updated policy page before submitting.
+Still for the developer in Play Console: review the Data safety answers against these facts. If the browser changes what the app declares, update the store listing.

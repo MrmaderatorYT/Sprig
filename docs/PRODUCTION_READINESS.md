@@ -245,7 +245,8 @@ Re-checked on the same tablet with the fixed R8 build, again signed with the deb
 - [ ] Network engine items from ROADMAP 0.5 (general connection pooling, WebSocket over HTTP/2/3, compression extensions) are unchanged.
 - [ ] Scanner quality work from ROADMAP 0.8 is unchanged apart from the decoded body view.
 - [x] Privacy documents in the repository describe the browser's local cookie and site-data storage and the storage used by the 0.3 tools: [PRIVACY_AUDIT.md](PRIVACY_AUDIT.md#addendum--03-preview-browser-and-tool-storage-22-december-2026), `docs/privacy/privacy.html` (EN/UK), [PLAY_DATA_SAFETY_RESPONSE.md](PLAY_DATA_SAFETY_RESPONSE.md#03-preview-browser-and-tools). Source review only.
-- [ ] Publish the updated policy page (the `play-demo` branch serves the public URL) and review the Play Console Data safety answers. Owner action.
+- [x] Updated policy page published on 27 December 2026 (`play-demo`, `4fc949d`): the live page is identical to `docs/privacy/privacy.html` for 0.4 Preview.
+- [ ] Review the Play Console Data safety answers. Owner action.
 
 ## Owner-only
 
