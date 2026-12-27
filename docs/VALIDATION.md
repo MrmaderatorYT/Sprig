@@ -10,6 +10,14 @@
 
 Поточний звіт пакування та перевірок 0.4 Preview (25.12.2026, versionCode 6): [RELEASE_0_4_PREVIEW.md](RELEASE_0_4_PREVIEW.md). Попередні: 0.3 Preview: [RELEASE_0_3_PREVIEW.md](RELEASE_0_3_PREVIEW.md); 0.2 Preview: [RELEASE_0_2_PREVIEW.md](RELEASE_0_2_PREVIEW.md).
 
+CI на GitHub уперше пройшов 22.12.2026: [run 50947508268](https://github.com/MrmaderatorYT/Sprig/actions/runs/50947508268) на `f714f17`, success. Privacy-перевірка DEX локальної R8-збірки 0.3 і опис сховищ браузера та інструментів: [PRIVACY_AUDIT.md](PRIVACY_AUDIT.md#addendum--03-preview-browser-and-tool-storage-22-december-2026).
+
+Сесія VPN lifecycle 22.12.2026 на Samsung SM-T720 (LineageOS 22, API 35) з R8-збіркою 0.3, підписаною debug-ключем (не опублікований артефакт): старт, стоп, цикли, відмова в згоді, revoke, Wi-Fi off/on, crash і force-stop — VPN знімається, прямий інтернет працює. Знайдено дефект: після аварії залишалося незакривне сповіщення про активне захоплення; виправлено (`StaleForegroundRecordTest`, app 91/0/0/0, lint 0 errors / 25 warnings) і повторно перевірено на тому ж планшеті. Звіт: [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md#vpn-lifecycle-device-session-22-december-2026).
+
+Після релізу 0.4 Preview (27.12.2026) у `main` перенесено виправлення застарілого сповіщення про захоплення; в опублікованому APK 0.4 його немає. Локально на macOS, JDK 17: core 330, oast 3, collaborator-server 6, app 129 тестів, 0 помилок і пропусків; lint 0 errors / 24 warnings; `assembleDebug` і `assembleRelease` (R8, без підпису) зібралися. На пристрої виправлення перевірено лише в збірці 0.3, після перенесення на 0.4 — ні.
+
+CI на `a870d50` ([run 51717478975](https://github.com/MrmaderatorYT/Sprig/actions/runs/51717478975)) впав на `MainActivityTest.liveHistoryRendersCapturedExchange`: тест не чекав фонового потоку, який фільтрує історію. Тепер він чекає появи запису до 20 с. Файли Robolectric у CI кешуються.
+
 Історичні перевірки релізу0.1.2 Preview: [RELEASE_0_1_2_PREVIEW.md](RELEASE_0_1_2_PREVIEW.md). Попередні0.1.1: [RELEASE_0_1_1_PREVIEW.md](RELEASE_0_1_1_PREVIEW.md).
 
 Нова навігація (0.4 Preview): [нижче](#навігація-й-інтерфейс-для-початківців), опис — [UI_NAVIGATION.md](UI_NAVIGATION.md).

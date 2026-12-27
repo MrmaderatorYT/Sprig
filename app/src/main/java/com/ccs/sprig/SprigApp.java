@@ -41,6 +41,8 @@ public final class SprigApp extends Application {
     @Override public void onCreate() {
         super.onCreate(); instance = this;
         preferences = getSharedPreferences("sprig", MODE_PRIVATE);
+        // Synchronous on purpose: before any component of this new process exists. One binder call, no I/O.
+        CaptureVpnService.clearStaleForeground(this);
     }
     public com.ccs.sprig.core.memory.MemoryBudget getMemoryBudget() { return memoryBudget; }
     public SessionStore getStore() { return store; }

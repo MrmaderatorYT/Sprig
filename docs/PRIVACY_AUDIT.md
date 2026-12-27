@@ -60,3 +60,36 @@ Primary references:
 - [Google user-data policy](https://support.google.com/googleplay/android-developer/answer/10144311?hl=en).
 
 - [AOSP RuntimeInit default HttpURLConnection User-Agent](https://android.googlesource.com/platform/frameworks/base/+/b9c98916b11932e7e55849c9c69d116002671a0e/core/java/com/android/internal/os/RuntimeInit.java).
+
+## Addendum — 0.3 Preview browser and tool storage (22 December 2026)
+
+Scope: the in-app inspection browser and the testing tools released in 0.3 Preview (versionCode 5), reviewed against source at commit `f714f17`. The 0.1.2 findings above are unchanged. This section describes where data is stored and what leaves the device. It is a source review and is not a device packet capture.
+
+| Data | Where and how long | Leaves the device? | Evidence |
+| --- | --- | --- | --- |
+| Browser cookies, DOM storage, HTTP cache, form data | Kept in the WebView's app-private storage. They are cleared by "Clear browsing data", and automatically the first time the browser becomes ready in a new app process (the flag is static per process). Data from an earlier process stays on disk until then. | Only as ordinary requests to the sites the user opens, through the local proxy. Nothing is sent to the developer. | `BrowserActivity.java:66`, `:193`, `:443-449` |
+| Browser exchanges with in-scope hosts | Kept in the same bounded in-memory history as VPN capture, plus a project journal if one is recording. | No, except through explicit export. | [BROWSER.md](BROWSER.md) |
+| Backup | `allowBackup=false` and `fullBackupContent=false`. Data extraction rules exclude every domain for both cloud backup and device transfer. | No. | `AndroidManifest.xml:16-18`, `res/xml/data_extraction_rules.xml` |
+| WebView's own services | Safe Browsing and metrics upload are off, in the manifest and in the settings. A connection to `content-autofill.googleapis.com` through the proxy is refused before DNS. `X-Requested-With: com.ccs.sprig` is removed from requests the proxy can read. | Other WebView-internal traffic depends on the WebView version and was not audited. | `AndroidManifest.xml:54-55`, `BrowserActivity.java:232-233`, `SprigApp.java:55-57` |
+| Browser permissions | Location, file and content access, multiple windows, downloads, file choosers and site permission requests are denied. | Not applicable. | `BrowserActivity.java:221-225`, `:238`, `:547-549` |
+| DOM monitor reports | An opt-in script runs at document start. At most 200 reports, held in memory. | No. The page itself can forge or suppress reports. | `BrowserActivity.java:321`, [TOOLS.md](TOOLS.md) |
+| Match/replace rules, WebSocket rules and filter | Stored in the app-private `sprig` preferences until the user edits or deletes them. | No. | `MatchReplaceStore.java:17`, `WebSocketRulesStore.java:12` |
+| Session rules and login macros, which can hold login requests and credentials | `session-rules.bin` in no-backup storage, encrypted with the Android Keystore project key. JSON export is explicit and warns about its contents. | Only as the requests the user configured, to the user's targets. | `SprigApp.java:121`, [TOOLS.md](TOOLS.md) |
+| Session cookie jar | Memory only, at most 300 cookies. | Only into requests for in-scope hosts. | `CookieJar.java:23` |
+| Custom scanner checks | `custom-checks.json` in no-backup storage, plain JSON. It holds data and never code. | No. | `CustomCheckStore.java:21` |
+| Project live journal | `<project>.journal/` holds AES-GCM records encrypted with the project key, up to 256 MiB, with bodies cut at 512 KiB. Recording stops with the process. The journal is deleted with its project. | No. | [PROJECTS.md](PROJECTS.md) |
+| Scanner OAST payloads | Callback addresses come from the user's own Collaborator session. There is no default endpoint. | Yes: to the scanned targets and, from them, to the user's server. | [TOOLS.md](TOOLS.md) |
+
+DEX check: `java tools/ReleasePrivacyAudit.java app-release-unsigned.apk … --check` exited with 0 on a local R8 release build of 0.3 Preview (versionCode 5, built on 22 December 2026, unsigned APK SHA256 `adba5334…1b81`). The published signed APK has a different file hash because it carries a signature. The result is in [privacy/0.3-dex.json](privacy/0.3-dex.json), and every reference category matches 0.1.2:
+
+- the only inventory API is `queryIntentActivities`;
+- the only device-ID references are `KeyEvent` and `MotionEvent` input-event IDs;
+- there are no persistent-ID candidate APIs, no `Settings.Secure` APIs, no identifier markers, no tracking-SDK classes and no native libraries.
+
+The policy texts were updated to match: `docs/privacy/privacy.html` (EN/UK, now "Sprig 0.3 Preview", effective 22 December 2026). That file is the source copy. The live page at `mrmaderatoryt.github.io/Sprig/privacy.html` is served from the `play-demo` branch and changes only when that branch is updated. The Play Console Data safety form was not changed. The facts for it are in [PLAY_DATA_SAFETY_RESPONSE.md](PLAY_DATA_SAFETY_RESPONSE.md#03-preview-browser-and-tools).
+
+Not done in this addendum:
+
+- No device observation of WebView egress beyond the 16 December 2026 Pixel 7a session.
+- No check of the in-app capture disclosure against the browser. The disclosure covers VPN capture only; the browser has no separate disclosure screen.
+- The CA private key is unchanged: a plain PKCS#8 file in no-backup storage (see [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md)).

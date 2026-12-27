@@ -52,11 +52,14 @@
 - [ ] Start/Stop/revoke, process death, background/foreground, rotation, notifications, інший VPN.
   - [x] Bounded/coalesced lifecycle queue, stale START/error ownership guards і шість regression fixtures; bounded UI queues з rejection feedback.
   - [x] Pixel короткий Start/Stop/Restart/Stop із повторною перевіркою трафіку; п’ять Activity launch/recreate.
-  - [ ] Повна device matrix усіх lifecycle сценаріїв.
+  - [x] SM-T720/LineageOS 22 (API 35), R8 0.3 (debug-ключ): Start/Stop, 5 швидких циклів, відмова в системному VPN-діалозі, revoke у системних налаштуваннях, `am crash` і `force-stop` під час захоплення — VPN знімається, прямий інтернет працює. [Звіт](docs/PRODUCTION_READINESS.md#vpn-lifecycle-device-session-22-december-2026).
+  - [x] Незакривне сповіщення «Захоплення активне» після аварії під час захоплення (системний запис FGS з `app=null`) прибирається під час наступного старту процесу — `StaleForegroundRecordTest`, повторна перевірка на SM-T720 (перезапуск і кнопка «Зупинити» в сповіщенні).
+  - [ ] Повна device matrix усіх lifecycle сценаріїв (інший VPN, LMK process death, Doze, інші API/OEM).
 - [ ] Wi-Fi/mobile handover, offline/reconnect, captive portal, помилки DNS і TLS.
   - [x] Coalesced physical-network/DNS lifecycle reconciliation, offline notification/TUN retention, no resurrection after Stop/revoke; deterministic regression tests.
   - [x] Діагностика effective Android HTTP proxy та видимий вибір VPN-застосунків; IPv6 address/route/DNS лише за доступного фізичного IPv6, без family bypass. Регресії конфігурації та перебудови: [звіт](docs/BROWSER_NETWORK_2026_11_29.md).
-  - [ ] Фізичні Wi-Fi/mobile/captive-portal acceptance сценарії.
+  - [x] SM-T720/API 35: Wi-Fi вимкнено під час захоплення — VPN утримується, проксі дає явний 502; після повернення Wi-Fi трафік через VPN відновлюється на новій мережі. [Звіт](docs/PRODUCTION_READINESS.md#vpn-lifecycle-device-session-22-december-2026).
+  - [ ] Фізичні Wi-Fi↔mobile/captive-portal acceptance сценарії (планшет без SIM).
 - [ ] Тривалий soak із паралельними capture, WebSocket та Intruder/Scanner.
   - [x] Ізольоване 300s host mixed навантаження: 9,438 HTTP successes/0 errors, WS+Intruder+Scanner, cleanup/zero reservations. Попередні failures збережено; це не device soak.
   - [ ] Тривалий Android VPN/OEM mixed soak.
@@ -215,7 +218,8 @@
 - [ ] Власний production signing key поза репозиторієм, перевірка оновлення зі старої версії та rollback/data policy.
 - [ ] CI: JVM/UI checks, lint, release build, dependency/security/license review, artifact hashes.
   - [x] Додано `.github/workflows/ci.yml` (тести, lint, debug і unsigned release, distZip, SHA-256) та `dependencyInventory`; локально ті самі Gradle-завдання пройшли 16.12.2026.
-  - [ ] Перший фактичний прогін на GitHub, pin дій за SHA, security/license review у CI.
+  - [x] Перший фактичний прогін на GitHub: [run 50947508268](https://github.com/MrmaderatorYT/Sprig/actions/runs/50947508268), `f714f17`, 22.12.2026, success.
+  - [ ] Pin дій за SHA, security/license review у CI.
 - [ ] SBOM, повні third-party notices, актуальні LGPL sources/relinking instructions.
 - [ ] Перевірка permissions, backup/export, secret handling, logs і мережевої ізоляції.
   - [x] 0.1.2: source/dependency/DEX privacy audit, scoped local launcher picker, disable automatic downloadable emoji fonts, explicit capture disclosure and EN/UK privacy policy; regression fixtures. [Evidence and limits](docs/PRIVACY_AUDIT.md).
@@ -240,6 +244,8 @@
 - [ ] Вкладки, завантаження/вивантаження за явною дією, client certificates.
 - [ ] Захист приватного ключа CA через Android Keystore з міграцією.
 - [ ] Оновлення privacy-документів і Play Data Safety щодо локальних cookies/даних сайтів браузера.
+  - [x] Документи в репозиторії: addendum у [PRIVACY_AUDIT](docs/PRIVACY_AUDIT.md), політика EN/UK `docs/privacy/privacy.html` (0.3 Preview), факти для форми в [PLAY_DATA_SAFETY_RESPONSE](docs/PLAY_DATA_SAFETY_RESPONSE.md). Лише аналіз коду, без захоплення пакетів на пристрої.
+  - [ ] Публікація сторінки політики (гілка `play-demo`) і перегляд відповідей Data safety у Play Console — дія власника.
 
 ## Інструменти тестування (0.3 Preview)
 

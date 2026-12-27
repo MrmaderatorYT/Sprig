@@ -6,6 +6,7 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -18,6 +19,7 @@ import android.net.NetworkRequest;
 import android.net.VpnService;
 import android.os.Build;
 import android.os.ParcelFileDescriptor;
+import android.service.notification.StatusBarNotification;
 
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -49,6 +51,8 @@ public final class CaptureVpnService extends VpnService {
     private static final int NOTIFICATION_ID=11;
     private static final Object CAPTURE_LOCK=new Object();
     private static volatile CaptureVpnService current;
+    /** The service object of this process from onCreate to onDestroy, whether or not it captures. */
+    private static volatile CaptureVpnService created;
     private static volatile boolean active;
     private static volatile String error="";
     private static volatile long previousUp,previousDown;
@@ -87,8 +91,41 @@ public final class CaptureVpnService extends VpnService {
         return service==null || service.protect(socket);
     }
 
+    /**
+     * Removes a foreground record left by a process that died while capturing.
+     *
+     * <p>After a crash during capture, Android 15 kept this service's record with no process and its ongoing
+     * "capture active" notification, although the VPN itself was gone (device session of 22 December 2026). Call
+     * this only from {@code Application.onCreate}: no service object can exist in the new process yet, so a posted
+     * capture notification can only belong to a dead process. A service that is still starting has not posted
+     * one, and is left alone.
+     *
+     * @return whether a stale record was asked to stop
+     */
+    public static boolean clearStaleForeground(Context context) {
+        if (created != null) return false;
+        NotificationManager notifications = context.getSystemService(NotificationManager.class);
+        if (notifications == null) return false;
+        boolean stale = false;
+        try {
+            for (StatusBarNotification posted : notifications.getActiveNotifications()) {
+                if (posted.getId() == NOTIFICATION_ID && posted.getTag() == null) { stale = true; break; }
+            }
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+        if (!stale) return false;
+        try {
+            context.stopService(new Intent(context, CaptureVpnService.class));
+            return true;
+        } catch (RuntimeException refused) {
+            return false;
+        }
+    }
+
     @Override public void onCreate() {
         super.onCreate();
+        created = this;
         NotificationChannel channel=new NotificationChannel(CHANNEL,UiText.get(R.string.ui_traffic_capture_c0e94),NotificationManager.IMPORTANCE_LOW);
         channel.setDescription(UiText.get(R.string.ui_local_vpn_capture_status_and_stop_control_b4640));
         channel.setShowBadge(false);
@@ -279,6 +316,7 @@ public final class CaptureVpnService extends VpnService {
     @Override public void onDestroy(){
         synchronized(commandLock){destroyed=true;desiredStart=false;generation.incrementAndGet();lifecycle.closeAfter(this::shutdownCapture);}
         if(networkCallback!=null&&connectivity!=null)try{connectivity.unregisterNetworkCallback(networkCallback);}catch(RuntimeException ignored){}
+        if(created==this)created=null;
         super.onDestroy();
     }
 }

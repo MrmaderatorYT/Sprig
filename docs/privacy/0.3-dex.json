@@ -1,0 +1,20 @@
+{
+  "sha256": "adba533427a362cc042246dbbe114316c60832b1160bd1cce0134ee068cc1b81",
+  "dexFiles": 2,
+  "nativeLibraries": 0,
+  "packageInventoryApis": [
+    "Landroid/content/pm/PackageManager;->queryIntentActivities"
+  ],
+  "packageMetadataApis": [
+    "Landroid/content/pm/PackageManager;->getPackageInfo",
+    "Landroid/content/pm/PackageManager;->queryIntentContentProviders"
+  ],
+  "inputEventDeviceIdApis": [
+    "Landroid/view/KeyEvent;->getDeviceId",
+    "Landroid/view/MotionEvent;->getDeviceId"
+  ],
+  "persistentIdCandidateApis": [],
+  "secureSettingsApis": [],
+  "identifierStringMarkers": [],
+  "trackingSdkClasses": []
+}

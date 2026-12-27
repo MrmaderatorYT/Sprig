@@ -158,16 +158,94 @@ Defects found by the new tests and fixed:
 - No phone-sized screen and no rotation test of the new screens; only one tablet in landscape.
 - No performance measurement.
 
+## VPN lifecycle device session (22 December 2026)
+
+**Setup**
+
+- Device: Samsung SM-T720 tablet (`gts4lvwifi`), LineageOS 22 (Android 15, API 35, userdebug). It has Wi-Fi only: no SIM and no mobile data.
+- Build: the R8 release variant of 0.3 Preview (versionCode 5, "0.3 Preview", not debuggable).
+  - It was built locally on 22 December 2026 and signed with the local Android **debug** key. Unsigned APK SHA256 `adba5334…1b81`, signed APK SHA256 `8e6e0b5a…e3b8`.
+  - It is **not** the published artifact, which is signed with the upload key. `dist/` is not in this checkout, so byte identity with the published APK was not checked.
+- Upgrade: installed with `adb install -r` over the 0.2 Preview debug build that was already on the device (same debug key). This is an upgrade test only for debug-key builds.
+- Consent: VPN consent and the notification permission were granted by the device owner in the standard Android dialogs. There was no appops bypass.
+- Traffic:
+  - Sprig captured all apps except itself (no app selection).
+  - Requests came from the device's `adb shell` (toybox `nc`) and went to a Python HTTP/1.1 fixture on the development Mac at `192.168.0.65` on the same LAN. No public or third-party target was used.
+  - Port 8080 is proxied and recorded. Port 18080 is relayed as raw TCP by design (`TunEngine.java:208`).
+
+**Results**
+
+| Scenario | Result |
+| --- | --- |
+| Start capture | `tun0` (10.89.0.2) and the VPN network came up. The notification was shown. A GET and a 64 KiB binary POST reached the fixture byte-complete. Both appeared in HTTP history with status 200. Raw TCP to port 18080 was relayed and counted, and not recorded as HTTP. |
+| Declining the system VPN dialog | No `tun0` and no crash. The app stayed in "Ready". |
+| Stop in the app | `tun0`, the VPN network and the notification were removed. Direct traffic worked at once. |
+| Restart, then 5 quick Stop/Start cycles | No new consent dialog. One `tun0` each time. Traffic passed after the cycles. No crash. |
+| Wi-Fi off during capture | The VPN and `tun0` were kept. The request got an explicit `502 Bad Gateway` from the proxy, and history recorded it as `ERR`. |
+| Wi-Fi back on | Connected after about 5 s. Traffic through the VPN returned 200 twice. The VPN network is `VALIDATED`, and its underlying network moved to the new Wi-Fi network. |
+| Revoke in system Settings → VPN → Sprig → Disconnect | `tun0`, the VPN network and the notification were removed. The app showed "Off" and kept its history. Nothing came back within 20 s. Direct traffic worked. |
+| Process crash during capture (`am crash`, twice) | The system removed `tun0` and the VPN network at once, and direct traffic worked: the device did not lose connectivity. **Defect:** see below. |
+| Relaunch after the crash | The app showed "Off" with empty history. That is expected, because history is in memory. The VPN did not start on its own. |
+| `am force-stop` during capture | `tun0`, the VPN network, the notification and the service record were all removed. Direct traffic worked. |
+
+**Defect found and fixed: stale notification after a crash.** After a quiet crash during capture (one with no "keeps stopping" dialog), the foreground notification "Capture active" stayed in the shade. It was not dismissable (`ONGOING|NO_CLEAR|FOREGROUND_SERVICE`), even though the VPN was gone. Quick Settings also showed "1 app active".
+
+- ActivityManager kept a `CaptureVpnService` record with `app=null`, `isForeground=true`, `startCommandResult=2` (`START_NOT_STICKY`), and no restart scheduled. The notification stayed after the app was relaunched.
+- The system log shows `Vpn.interfaceRemoved` unbinding the service of the already dead process (`DeadObjectException` in `ActiveServices.removeConnectionLocked`). This happened before ActivityManager handled the process death.
+- When the system showed the "keeps stopping" dialog and the app was closed from it, no stale record was left.
+
+Fix: `SprigApp.onCreate` calls `CaptureVpnService.clearStaleForeground`.
+
+- The method calls `stopService` only when no service object exists in this process and the capture notification (id 11, no tag) is posted.
+- It runs synchronously in `Application.onCreate`, before any component of the new process can exist, so it cannot stop a live capture.
+- A service that is still starting has not posted its notification yet, so it is left alone.
+- Regression test: `StaleForegroundRecordTest` (4 tests):
+  - the stale record is stopped;
+  - without the notification nothing is stopped;
+  - other ids and tags are ignored;
+  - a service object that exists in this process is never stopped.
+
+Checks after the fix (macOS, JDK 17.0.21.1):
+
+- `:app:testDebugUnitTest`: 91 / 0 / 0 / 0. That is 87 earlier tests plus the 4 new ones; the 8 `CaptureVpnServiceTest` lifecycle tests still pass.
+- `:app:lintDebug`: 0 errors, 25 warnings, the same as before.
+- `:app:assembleRelease` (R8, unsigned): succeeded. versionCode 5, QPACK tables and Kwik `version.properties` are packaged.
+- Core, OAST and server modules did not change and were not re-run.
+
+Re-checked on the same tablet with the fixed R8 build, again signed with the debug key:
+
+| Scenario | Result |
+| --- | --- |
+| Quiet crash during capture | The stale record (`app=null`) and the notification appeared again. The fix acts on the next process start. |
+| Relaunching Sprig | The notification and the service record were gone. There was no VPN and no new crash. |
+| Quiet crash again, then **Stop** in the stale notification | The system started the process for the service, and the record and notification were removed. There was no VPN and no crash. |
+| Live capture, then opening Sprig again from the launcher, then opening the Browser | Capture kept running (`tun0` up, traffic 200) in the same process. |
+| Start, Stop, Start | Normal. The notification was removed on Stop. |
+
+**Not covered:**
+
+- switching between Wi-Fi and mobile data (the tablet has no SIM);
+- a captive portal;
+- another VPN app taking over (no other VPN app is installed);
+- process death by the low-memory killer, as opposed to a crash or force-stop;
+- Doze and long idle;
+- HTTPS, HTTP/2, HTTP/3 and WebSocket through the VPN in this session;
+- the published upload-key APK;
+- other devices or API levels.
+
 ## Still open in the repository
 
-- [ ] CI has never executed on GitHub (the workflow is not pushed). Action versions are pinned by major tag, not by commit SHA.
+- [x] CI ran on GitHub for the first time: run [50947508268](https://github.com/MrmaderatorYT/Sprig/actions/runs/50947508268), push of `f714f17` (0.3 Preview) on 22 December 2026, `success` in 6 min 34 s. All steps passed: unit and Robolectric tests, debug build and lint, unsigned release build, Collaborator distribution with dependency inventory, checksums, report and output upload.
+- [ ] CI actions are pinned by major tag (`actions/checkout@v4` and others), not by commit SHA. There is no security or license review step in CI.
+- [x] Stale "Capture active" foreground notification after a crash during capture: cleared on the next process start (`CaptureVpnService.clearStaleForeground`, `StaleForegroundRecordTest`), re-checked on the SM-T720 (VPN session of 22 December 2026).
 - [ ] CA private key is still a plain PKCS#8 file in app-private no-backup storage. Moving it to Android Keystore changes the signing path for every leaf and can invalidate CAs users already installed; it needs a migration design and device verification before it is attempted.
 - [ ] Complete SBOM with hashes and licenses (only a coordinate inventory exists).
 - [ ] Instrumented (device) tests for the browser, site map and match/replace.
 - [ ] Browser: tabs, downloads/uploads under explicit action, client certificates, per-site data controls.
 - [ ] Network engine items from ROADMAP 0.5 (general connection pooling, WebSocket over HTTP/2/3, compression extensions) are unchanged.
 - [ ] Scanner quality work from ROADMAP 0.8 is unchanged apart from the decoded body view.
-- [ ] Privacy documents ([PRIVACY_AUDIT.md](PRIVACY_AUDIT.md), policy texts, Play Data Safety answers) do not yet describe the browser's local cookie/site-data storage.
+- [x] Privacy documents in the repository describe the browser's local cookie and site-data storage and the storage used by the 0.3 tools: [PRIVACY_AUDIT.md](PRIVACY_AUDIT.md#addendum--03-preview-browser-and-tool-storage-22-december-2026), `docs/privacy/privacy.html` (EN/UK), [PLAY_DATA_SAFETY_RESPONSE.md](PLAY_DATA_SAFETY_RESPONSE.md#03-preview-browser-and-tools). Source review only.
+- [ ] Publish the updated policy page (the `play-demo` branch serves the public URL) and review the Play Console Data safety answers. Owner action.
 
 ## Owner-only
 

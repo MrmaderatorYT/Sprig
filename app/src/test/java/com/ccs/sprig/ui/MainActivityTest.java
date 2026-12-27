@@ -49,6 +49,9 @@ public class MainActivityTest {
             Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(400));
             controller.get().showDestination(102);Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(400));
             View root=controller.get().getWindow().getDecorView();render(root,"traffic-fixture");
+            // History is filtered on a worker thread, so idling the main looper alone does not wait for it.
+            long end=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(20);
+            while(!containsText(root,"fixture.test")&&System.nanoTime()<end) {Thread.sleep(20);render(root,"traffic-fixture");}
             assertTrue("Captured target should appear",containsText(root,"fixture.test"));
         }
     }

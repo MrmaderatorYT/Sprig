@@ -30,3 +30,28 @@ Please review versionCode3 and the attached audit evidence. If Installed apps or
 2. Set the privacy-policy URL to the correct Sprig policy, and review all active tracks/versions and current Data safety answers. Do not declare an inventory/identifier upload that is not actually implemented just to dismiss the warning.
 3. Ensure disclosures cover your actual target/server/support operations. Encryption-in-transit cannot be claimed universally for plaintext HTTP/ws traffic.
 4. If the specific warning remains, submit the technical evidence/request for clarification above. Neither this document nor an updated bundle guarantees approval. The Console declaration and review submission remain under the developer's control.
+
+## 0.3 Preview: browser and tools
+
+Added 22 December 2026 for 0.3 Preview (versionCode 5). These are facts to check against the Console form. They are not a filled-in declaration, and the answers in the Console remain the developer's decision. Evidence: [PRIVACY_AUDIT.md](PRIVACY_AUDIT.md#addendum--03-preview-browser-and-tool-storage-22-december-2026).
+
+- **Web browsing in the in-app browser.**
+  - Pages, cookies, DOM storage and cache stay in app-private storage on the device. They are cleared by the user's action, and at the first browser start after the app process restarts.
+  - Requests go only to the sites the user opens, through the local proxy. Sprig sends no browsing history, cookies or site data to the developer or to any third party of its own.
+- **WebView services.**
+  - Safe Browsing lookups and WebView metrics upload are turned off.
+  - Connections through the proxy to the WebView autofill-prediction host are refused on the device.
+  - Other traffic that the system WebView makes on its own depends on its version and was not observed on devices for this release.
+- **Tool configuration.**
+  - Match/replace and WebSocket rules are stored locally in app-private preferences.
+  - Session rules and login macros, which can contain credentials, are encrypted with Android Keystore.
+  - Custom checks are stored as local JSON.
+  - None of them is transmitted, except as the requests that the user configured for the user's own targets.
+- **Project live journal.** It is encrypted and local, starts only when the user selects it, and is not synchronized.
+- **Scanner OAST checks.**
+  - They send payloads that contain the user's own Collaborator callback addresses to the scanned targets.
+  - There is no developer-operated or default callback server.
+- **Backup.** Android backup and device transfer are disabled for all app data.
+- **Policy.** The source policy text, `docs/privacy/privacy.html` (EN/UK), describes all of the above. The public URL changes only after the `play-demo` branch is updated.
+
+Still for the developer in Play Console: review the Data safety answers against these facts. If the browser changes what the app declares, update the store listing. Publish the updated policy page before submitting.
